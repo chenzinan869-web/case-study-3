@@ -1,0 +1,17 @@
+﻿**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+.env
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+k8s/01-secrets.yaml
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+.DS_Store
+Thumbs.db
