@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-svc
+  namespace: innovatech-hr
+spec:
+  type: ClusterIP
+  selector:
+    app: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hr-backend-svc
+  namespace: innovatech-hr
+spec:
+  type: ClusterIP
+  selector:
+    app: hr-backend
+  ports:
+    - name: http
+      port: 8000
+      targetPort: 8000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hr-frontend-svc
+  namespace: innovatech-hr
+spec:
+  type: ClusterIP
+  selector:
+    app: hr-frontend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      

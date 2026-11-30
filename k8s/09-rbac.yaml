@@ -1,0 +1,31 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: hr-portal-operator-role
+  namespace: innovatech-hr
+rules:
+  - apiGroups: ["", "apps", "networking.k8s.io"]
+    resources:
+      - pods
+      - pods/log
+      - services
+      - configmaps
+      - deployments
+      - statefulsets
+      - ingresses
+      - networkpolicies
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: hr-portal-operator
+  namespace: innovatech-hr
+subjects:
+  - kind: Group
+    name: "${HR_PORTAL_OPERATOR_GROUP_OBJECT_ID}"
+    apiGroup: rbac.authorization.k8s.io
+roleRef:
+  kind: Role
+  name: hr-portal-operator-role
+  apiGroup: rbac.authorization.k8s.io

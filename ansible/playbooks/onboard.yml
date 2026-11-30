@@ -1,0 +1,46 @@
+---
+- name: Zero Trust Employee Onboarding & Workstation Provisioning
+  hosts: "{{ target_host | default('all') }}"
+  become: true
+  vars:
+    target_linux_user: ""
+    target_ssh_pubkey: ""
+    target_department: ""
+
+  pre_tasks:
+    - name: Validate required onboarding variables
+      ansible.builtin.assert:
+        that:
+          - target_linux_user | length > 0
+          - target_ssh_pubkey | length > 0
+          - target_department in ['Engineering', 'Finance']
+        fail_msg: "Missing or invalid target_linux_user, target_ssh_pubkey, or target_department"
+
+  roles:
+    - role: cis_level1
+
+  tasks:
+    - name: Create local Linux employee account (password locked, SSH key-only)
+      ansible.builtin.user:
+        name: "{{ target_linux_user }}"
+        shell: /bin/bash
+        create_home: true
+        password_lock: true
+        state: present
+
+    - name: Install employee ED25519 SSH public key (exclusive)
+      ansible.posix.authorized_key:
+        user: "{{ target_linux_user }}"
+        state: present
+        key: "{{ target_ssh_pubkey }}"
+        exclusive: true
+
+    - name: Apply Engineering workstation role
+      ansible.builtin.include_role:
+        name: engineering_tools
+      when: target_department == "Engineering"
+
+    - name: Apply Finance workstation role
+      ansible.builtin.include_role:
+        name: finance_tools
+      when: target_department == "Finance"

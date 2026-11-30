@@ -1,0 +1,33 @@
+---
+- name: Zero Trust Employee Offboarding & Immediate Access Revocation
+  hosts: "{{ target_host | default('all') }}"
+  become: true
+  vars:
+    target_linux_user: ""
+
+  pre_tasks:
+    - name: Validate target_linux_user is provided
+      ansible.builtin.assert:
+        that:
+          - target_linux_user | length > 0
+        fail_msg: "target_linux_user must be provided for offboarding"
+
+  tasks:
+    - name: Terminate active SSH/user processes for offboarded employee
+      ansible.builtin.command: "pkill -KILL -u {{ target_linux_user }}"
+      register: pkill_res
+      failed_when: false
+      changed_when: pkill_res.rc == 0
+
+    - name: Purge authorized_keys file immediately
+      ansible.builtin.file:
+        path: "/home/{{ target_linux_user }}/.ssh/authorized_keys"
+        state: absent
+
+    - name: Lock user account and set nologin shell
+      ansible.builtin.user:
+        name: "{{ target_linux_user }}"
+        shell: /usr/sbin/nologin
+        password_lock: true
+        expires: 1
+        state: present

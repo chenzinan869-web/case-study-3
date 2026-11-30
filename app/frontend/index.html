@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Innovatech Solutions — HR Self-Service & Zero Trust Portal</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="https://alcdn.msauth.net/browser/2.38.3/js/msal-browser.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div>
+        <h1 class="brand-title">
+          Innovatech Solutions
+          <span class="brand-tag">Zero Trust HR Portal</span>
+        </h1>
+        <small id="auth-status" class="auth-subtitle">Not authenticated (Microsoft Entra ID OIDC)</small>
+      </div>
+      <div>
+        <button id="btn-login" onclick="signIn()">Sign in with Entra ID</button>
+        <button id="btn-logout" class="secondary hidden" onclick="signOut()">Sign out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section id="session-panel" class="card hidden">
+      <div class="identity-bar">
+        <div class="identity-item">
+          <strong>Signed in as:</strong> <span id="user-upn"></span>
+        </div>
+        <div class="identity-item">
+          <strong>Entra ID App Roles:</strong> <span id="user-roles"></span>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <div class="action-stack">
+          <button class="action-btn" onclick="loadMyProfile()">My HR Record (/me)</button>
+          <button class="action-btn" onclick="loadWorkspace('engineering')">Engineering Workspace</button>
+          <button class="action-btn" onclick="loadWorkspace('finance')">Finance Workspace</button>
+        </div>
+        <pre id="api-output" class="output-box">Select an endpoint on the left to query the FastAPI Zero Trust backend...</pre>
+      </div>
+    </section>
+
+    <section id="hr-admin-panel" class="card hidden">
+      <div class="card-header">
+        <h3>HR Administrator Console</h3>
+        <span class="badge">Role: HR.Admin</span>
+      </div>
+
+      <form id="onboard-form" class="form-grid" onsubmit="onboardEmployee(event)">
+        <div class="field">
+          <label for="f-upn">Entra ID UPN</label>
+          <input id="f-upn" placeholder="abdi.eng@tenant.onmicrosoft.com" required />
+        </div>
+        <div class="field">
+          <label for="f-name">Full Name</label>
+          <input id="f-name" placeholder="Abdi" required />
+        </div>
+        <div class="field">
+          <label for="f-dept">Department</label>
+          <select id="f-dept">
+            <option value="Engineering">Engineering</option>
+            <option value="Finance">Finance</option>
+            <option value="HR">HR</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="f-role">App Role Claim</label>
+          <select id="f-role">
+            <option value="Employee.Engineering">Employee.Engineering</option>
+            <option value="Employee.Finance">Employee.Finance</option>
+            <option value="HR.Admin">HR.Admin</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="f-vm">NETLAB Workstation IP</label>
+          <input id="f-vm" placeholder="192.168.56.11" />
+        </div>
+        <div class="field">
+          <label for="f-linux">Linux Username</label>
+          <input id="f-linux" placeholder="abdi" />
+        </div>
+        <div class="field">
+          <label for="f-ssh">SSH ED25519 Public Key</label>
+          <input id="f-ssh" placeholder="ssh-ed25519 AAAAC3..." />
+        </div>
+        <div class="form-submit">
+          <button type="submit">Onboard &amp; Trigger Ansible</button>
+        </div>
+      </form>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>UPN</th>
+              <th>Department</th>
+              <th>App Role</th>
+              <th>Workstation VM</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="employee-rows"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="/config.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

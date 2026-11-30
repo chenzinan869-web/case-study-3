@@ -1,0 +1,26 @@
+---
+- name: Install Engineering workstation packages (Abdi — Employee.Engineering)
+  ansible.builtin.apt:
+    name:
+      - git
+      - curl
+      - jq
+      - build-essential
+      - python3-pip
+      - python3-venv
+      - docker.io
+    state: present
+    update_cache: true
+
+- name: Ensure Docker daemon is enabled and running
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
+
+- name: Add Engineering employee to docker group
+  ansible.builtin.user:
+    name: "{{ target_linux_user }}"
+    groups: docker
+    append: true
+  when: target_linux_user is defined and target_linux_user | length > 0
