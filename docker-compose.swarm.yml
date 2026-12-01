@@ -1,0 +1,72 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: innovatech_hr
+      POSTGRES_USER: hr_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ChangeMeInSwarm123!}
+    volumes:
+      - pgdata_swarm:/var/lib/postgresql/data
+    networks:
+      - backend_net
+    deploy:
+      replicas: 1
+      placement:
+        constraints:
+          - node.role == manager
+      restart_policy:
+        condition: on-failure
+
+  backend:
+    image: ghcr.io/chenzinan869-web/innovatech-hr-backend:latest
+    environment:
+      DATABASE_URL: postgresql://hr_admin:${POSTGRES_PASSWORD:-ChangeMeInSwarm123!}@postgres:5432/innovatech_hr
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID}
+      ENTRA_CLIENT_ID: ${ENTRA_CLIENT_ID}
+      WEBHOOK_URL: http://192.168.56.10:9000/webhook
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-supersecret_hmac_key}
+    networks:
+      - frontend_net
+      - backend_net
+    depends_on:
+      - postgres
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+      restart_policy:
+        condition: on-failure
+
+  frontend:
+    image: ghcr.io/chenzinan869-web/innovatech-hr-frontend:latest
+    ports:
+      - target: 80
+        published: 8080
+        protocol: tcp
+        mode: ingress
+    networks:
+      - frontend_net
+    depends_on:
+      - backend
+    deploy:
+      replicas: 2
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+      restart_policy:
+        condition: on-failure
+
+networks:
+  frontend_net:
+    driver: overlay
+  backend_net:
+    driver: overlay
+    internal: true
+
+volumes:
+  pgdata_swarm:
