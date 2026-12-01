@@ -1,9 +1,9 @@
-variable "spa_redirect_uris" {
+﻿variable "spa_redirect_uris" {
   description = "Allowed OIDC redirect URIs for the HR Portal MSAL SPA"
   type        = list(string)
   default = [
-    "http://localhost:8080",
-    "https://hr.innovatech.local"
+    "http://localhost:8080/",
+    "https://hr.innovatech.local/"
   ]
 }
 

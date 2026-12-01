@@ -1,11 +1,11 @@
-variable "project_name" {
+﻿variable "project_name" {
   type    = string
   default = "innovatech-nca3"
 }
 
 variable "location" {
   type    = string
-  default = "westeurope"
+  default = "germanywestcentral"
 }
 
 variable "aks_vm_size" {
