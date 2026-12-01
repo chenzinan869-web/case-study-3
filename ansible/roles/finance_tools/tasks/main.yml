@@ -1,0 +1,35 @@
+---
+- name: Ensure Finance employee user (obida) exists
+  ansible.builtin.user:
+    name: obida
+    shell: /bin/bash
+    create_home: true
+    state: present
+
+- name: Install Finance accounting, spreadsheet, and encryption packages
+  ansible.builtin.apt:
+    name:
+      - gnucash
+      - libreoffice-calc
+      - gnupg
+      - python3-pandas
+    state: present
+    update_cache: true
+
+- name: Create restricted Finance vault directory for obida
+  ansible.builtin.file:
+    path: /home/obida/finance-vault
+    state: directory
+    owner: obida
+    group: obida
+    mode: "0700"
+
+- name: Deploy Finance workspace compliance notice
+  ansible.builtin.copy:
+    dest: /home/obida/finance-vault/README.txt
+    owner: obida
+    group: obida
+    mode: "0600"
+    content: |
+      Innovatech Solutions - Finance Department Vault (Employee: Obida)
+      Zero Trust Policy: All financial exports must remain encrypted with GPG.

@@ -1,0 +1,28 @@
+name: k6 Performance & Zero Trust Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_url:
+        description: "Target URL (e.g., https://hr.innovatech.local or http://localhost:8080)"
+        required: true
+        default: "https://hr.innovatech.local"
+
+jobs:
+  k6-load-test:
+    runs-on: self-hosted
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run k6 Load Test
+        env:
+          TARGET_URL: ${{ github.event.inputs.target_url }}
+        run: |
+          k6 run --insecure-skip-tls-verify --summary-export=k6-summary.json k6/load-test.js
+
+      - name: Upload k6 Benchmark Report
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-benchmark-summary
+          path: k6-summary.json
