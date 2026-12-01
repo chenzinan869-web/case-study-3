@@ -31,11 +31,11 @@ jobs:
           terraform_version: 1.9.8
           terraform_wrapper: false
 
-      - name: Generate ephemeral SSH keypair for Ansible
+      - name: Generate ephemeral RSA SSH keypair for Ansible
         run: |
           mkdir -p ~/.ssh
-          ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N "" -q
-          echo "SSH_PUB_KEY=$(cat ~/.ssh/id_ed25519.pub)" >> $GITHUB_ENV
+          ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa -N "" -q
+          echo "SSH_PUB_KEY=$(cat ~/.ssh/id_rsa.pub)" >> $GITHUB_ENV
 
       - name: Write active employees tfvars
         run: |
@@ -54,8 +54,8 @@ jobs:
       - name: Terraform Init & Apply Azure Workstations
         working-directory: terraform/azure-workstations
         run: |
-          terraform init
-          terraform apply -auto-approve
+          terraform init -no-color 2>&1
+          terraform apply -auto-approve -no-color 2>&1
           terraform output -json provisioned_vms
 
       - name: Run Ansible CIS Level 1 & Department Playbook
@@ -66,7 +66,7 @@ jobs:
             sleep 25
             ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook \
               -i ansible/inventory/azure_hosts.ini \
-              --private-key ~/.ssh/id_ed25519 \
+              --private-key ~/.ssh/id_rsa \
               ansible/playbooks/provision_azure.yml
           else
             echo "No active employee VMs to configure."
