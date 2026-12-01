@@ -1,4 +1,4 @@
-terraform {
+﻿terraform {
   required_providers {
     azurerm = {
       source  = "hashicorp/azurerm"
@@ -22,7 +22,7 @@ variable "resource_group_name" {
 
 variable "location" {
   type    = string
-  default = "westeurope"
+  default = "austriaeast"
 }
 
 variable "admin_ssh_public_key" {
