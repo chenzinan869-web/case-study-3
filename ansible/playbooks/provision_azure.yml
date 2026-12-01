@@ -1,0 +1,105 @@
+---
+- name: Harden Base OS & Create Employee Account (CIS Level 1 Baseline)
+  hosts: workstations
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Update apt cache and install baseline security packages
+      apt:
+        update_cache: true
+        name:
+          - ufw
+          - fail2ban
+          - unattended-upgrades
+        state: present
+
+    - name: Enforce SSH hardening (disable root login and password authentication)
+      lineinfile:
+        path: /etc/ssh/sshd_config
+        regexp: "{{ item.regexp }}"
+        line: "{{ item.line }}"
+      loop:
+        - { regexp: '^#?PermitRootLogin', line: 'PermitRootLogin no' }
+        - { regexp: '^#?PasswordAuthentication', line: 'PasswordAuthentication no' }
+        - { regexp: '^#?X11Forwarding', line: 'X11Forwarding no' }
+      notify: Restart SSH
+
+    - name: Configure UFW default deny incoming and allow SSH
+      ufw:
+        rule: allow
+        port: "22"
+        proto: tcp
+
+    - name: Enable UFW with default deny policy
+      ufw:
+        state: enabled
+        policy: deny
+
+    - name: Create employee Linux user account
+      user:
+        name: "{{ target_user }}"
+        shell: /bin/bash
+        create_home: true
+        state: present
+
+    - name: Install employee SSH public key if provided
+      authorized_key:
+        user: "{{ target_user }}"
+        state: present
+        key: "{{ employee_ssh_key }}"
+      when: employee_ssh_key is defined and employee_ssh_key | length > 0
+
+  handlers:
+    - name: Restart SSH
+      service:
+        name: ssh
+        state: restarted
+
+- name: Configure Engineering Workstation Toolset
+  hosts: engineering
+  become: true
+  tasks:
+    - name: Install Engineering developer & cloud packages
+      apt:
+        name:
+          - git
+          - docker.io
+          - python3-pip
+          - python3-venv
+          - jq
+          - curl
+        state: present
+
+    - name: Add Engineering employee to docker group
+      user:
+        name: "{{ target_user }}"
+        groups: docker
+        append: true
+
+    - name: Write Engineering MOTD banner
+      copy:
+        dest: /etc/motd
+        content: "Innovatech Solutions — Engineering Workstation (CIS Level 1 Hardened)\n"
+
+- name: Configure Finance Workstation Toolset
+  hosts: finance
+  become: true
+  tasks:
+    - name: Install Finance accounting & spreadsheet packages
+      apt:
+        name:
+          - libreoffice-calc
+          - gnucash
+          - curl
+        state: present
+
+    - name: Ensure Docker is absent on Finance workstations
+      apt:
+        name: docker.io
+        state: absent
+
+    - name: Write Finance MOTD banner
+      copy:
+        dest: /etc/motd
+        content: "Innovatech Solutions — Finance Workstation (CIS Level 1 Hardened & Segmented)\n"

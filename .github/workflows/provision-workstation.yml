@@ -1,0 +1,73 @@
+name: Provision Azure Employee Workstations
+
+on:
+  repository_dispatch:
+    types: [employee-lifecycle]
+  workflow_dispatch:
+    inputs:
+      employees_json:
+        description: 'JSON map of active employees (for manual test runs)'
+        required: true
+        default: '{"abdi":{"linux_username":"abdi","department":"Engineering"},"obida":{"linux_username":"obida","department":"Finance"}}'
+
+permissions:
+  contents: read
+
+jobs:
+  terraform-and-ansible:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+
+      - name: Generate ephemeral SSH keypair for Ansible
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N "" -q
+          echo "SSH_PUB_KEY=$(cat ~/.ssh/id_ed25519.pub)" >> $GITHUB_ENV
+
+      - name: Write active employees tfvars
+        run: |
+          EMPLOYEES_PAYLOAD='${{ github.event.client_payload.employees_json || github.event.inputs.employees_json }}'
+          if [ -z "$EMPLOYEES_PAYLOAD" ]; then
+            EMPLOYEES_PAYLOAD='{}'
+          fi
+          cat <<EOF > terraform/azure-workstations/terraform.tfvars.json
+          {
+            "admin_ssh_public_key": "${SSH_PUB_KEY}",
+            "employees": ${EMPLOYEES_PAYLOAD}
+          }
+          EOF
+          cat terraform/azure-workstations/terraform.tfvars.json
+
+      - name: Terraform Init & Apply Azure Workstations
+        working-directory: terraform/azure-workstations
+        run: |
+          terraform init
+          terraform apply -auto-approve
+          terraform output -json provisioned_vms
+
+      - name: Run Ansible CIS Level 1 & Department Playbook
+        run: |
+          pip install --quiet ansible
+          cat ansible/inventory/azure_hosts.ini
+          if grep -q "ansible_host=" ansible/inventory/azure_hosts.ini; then
+            sleep 25
+            ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook \
+              -i ansible/inventory/azure_hosts.ini \
+              --private-key ~/.ssh/id_ed25519 \
+              ansible/playbooks/provision_azure.yml
+          else
+            echo "No active employee VMs to configure."
+          fi
