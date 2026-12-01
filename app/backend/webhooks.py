@@ -50,6 +50,5 @@ async def dispatch_lifecycle_webhook(event_type: str, employee_data: Dict[str, A
         return False
 
 
-# Compatibility aliases if main.py imports a different helper name
 send_lifecycle_webhook = dispatch_lifecycle_webhook
 trigger_webhook = dispatch_lifecycle_webhook
