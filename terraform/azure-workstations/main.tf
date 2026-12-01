@@ -9,6 +9,13 @@
       version = "~> 2.5"
     }
   }
+
+  backend "azurerm" {
+    resource_group_name  = "rg-innovatech-nca3"
+    storage_account_name = "<PASTE_YOUR_STORAGE_ACCOUNT_NAME>"
+    container_name       = "tfstate"
+    key                  = "workstations.terraform.tfstate"
+  }
 }
 
 provider "azurerm" {
