@@ -151,7 +151,7 @@ resource "azurerm_linux_virtual_machine" "emp_vm" {
   name                = "vm-emp-${each.key}"
   resource_group_name = var.resource_group_name
   location            = var.location
-  size                = "Standard_B1s"
+  size                = "Standard_D2_v2_Promo"
   admin_username      = "azureadmin"
   network_interface_ids = [
     azurerm_network_interface.emp_nic[each.key].id
