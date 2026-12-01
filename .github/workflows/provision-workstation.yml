@@ -31,7 +31,7 @@ jobs:
           terraform_version: 1.9.8
           terraform_wrapper: false
 
-      - name: Generate ephemeral RSA SSH keypair for Ansible
+      - name: Generate ephemeral RSA SSH keypair
         run: |
           mkdir -p ~/.ssh
           ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa -N "" -q
@@ -56,18 +56,28 @@ jobs:
         run: |
           terraform init -no-color 2>&1
           terraform apply -auto-approve -no-color 2>&1
-          terraform output -json provisioned_vms
+          terraform output -json provisioned_vms > /tmp/provisioned_vms.json
+          cat /tmp/provisioned_vms.json
 
-      - name: Run Ansible CIS Level 1 & Department Playbook
+      - name: Run Ansible CIS Level 1 & Department Playbook via Azure VM Agent
         run: |
-          pip install --quiet ansible
-          cat ansible/inventory/azure_hosts.ini
-          if grep -q "ansible_host=" ansible/inventory/azure_hosts.ini; then
-            sleep 25
-            ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook \
-              -i ansible/inventory/azure_hosts.ini \
-              --private-key ~/.ssh/id_rsa \
-              ansible/playbooks/provision_azure.yml
-          else
-            echo "No active employee VMs to configure."
-          fi
+          PLAYBOOK_B64=$(base64 -w 0 ansible/playbooks/provision_azure.yml)
+          jq -c '.[]' /tmp/provisioned_vms.json | while read -r vm; do
+            VM_NAME=$(echo "$vm" | jq -r '.vm_name')
+            DEPT=$(echo "$vm" | jq -r '.department')
+            USER_NAME=$(echo "$vm" | jq -r '.linux_username')
+            echo "=== Provisioning ${VM_NAME} (${DEPT}) for user ${USER_NAME} ==="
+            az vm run-command invoke \
+              --resource-group rg-innovatech-nca3 \
+              --name "${VM_NAME}" \
+              --command-id RunShellScript \
+              --scripts "
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update -qq && apt-get install -y -qq ansible > /dev/null
+                echo '${PLAYBOOK_B64}' | base64 -d > /tmp/provision_azure.yml
+                ansible-playbook -i 'localhost,' -c local \
+                  -e 'target_user=${USER_NAME}' \
+                  -e 'department=${DEPT}' \
+                  /tmp/provision_azure.yml
+              "
+          done

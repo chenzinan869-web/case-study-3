@@ -1,10 +1,21 @@
 ---
-- name: Harden Base OS & Create Employee Account (CIS Level 1 Baseline)
-  hosts: workstations
+- name: Harden Base OS & Configure Department Workstation (CIS Level 1)
+  hosts: all
   become: true
   gather_facts: true
 
   tasks:
+    - name: Create 1GB swapfile for Standard_B1s memory stability
+      shell: |
+        if [ ! -f /swapfile ]; then
+          fallocate -l 1G /swapfile
+          chmod 600 /swapfile
+          mkswap /swapfile
+          swapon /swapfile
+        fi
+      args:
+        executable: /bin/bash
+
     - name: Update apt cache and install baseline security packages
       apt:
         update_cache: true
@@ -25,11 +36,12 @@
         - { regexp: '^#?X11Forwarding', line: 'X11Forwarding no' }
       notify: Restart SSH
 
-    - name: Configure UFW default deny incoming and allow SSH
+    - name: Configure UFW default deny incoming and allow internal VNet SSH
       ufw:
         rule: allow
         port: "22"
         proto: tcp
+        src: 10.20.0.0/16
 
     - name: Enable UFW with default deny policy
       ufw:
@@ -43,23 +55,8 @@
         create_home: true
         state: present
 
-    - name: Install employee SSH public key if provided
-      authorized_key:
-        user: "{{ target_user }}"
-        state: present
-        key: "{{ employee_ssh_key }}"
-      when: employee_ssh_key is defined and employee_ssh_key | length > 0
+    # --- Department-Specific Tooling (REQ-NCA-P3-02 & REQ-NCA-P3-03) ---
 
-  handlers:
-    - name: Restart SSH
-      service:
-        name: ssh
-        state: restarted
-
-- name: Configure Engineering Workstation Toolset
-  hosts: engineering
-  become: true
-  tasks:
     - name: Install Engineering developer & cloud packages
       apt:
         name:
@@ -70,22 +67,21 @@
           - jq
           - curl
         state: present
+      when: department == "Engineering"
 
     - name: Add Engineering employee to docker group
       user:
         name: "{{ target_user }}"
         groups: docker
         append: true
+      when: department == "Engineering"
 
     - name: Write Engineering MOTD banner
       copy:
         dest: /etc/motd
         content: "Innovatech Solutions — Engineering Workstation (CIS Level 1 Hardened)\n"
+      when: department == "Engineering"
 
-- name: Configure Finance Workstation Toolset
-  hosts: finance
-  become: true
-  tasks:
     - name: Install Finance accounting & spreadsheet packages
       apt:
         name:
@@ -93,13 +89,22 @@
           - gnucash
           - curl
         state: present
+      when: department == "Finance"
 
     - name: Ensure Docker is absent on Finance workstations
       apt:
         name: docker.io
         state: absent
+      when: department == "Finance"
 
     - name: Write Finance MOTD banner
       copy:
         dest: /etc/motd
         content: "Innovatech Solutions — Finance Workstation (CIS Level 1 Hardened & Segmented)\n"
+      when: department == "Finance"
+
+  handlers:
+    - name: Restart SSH
+      service:
+        name: ssh
+        state: restarted
