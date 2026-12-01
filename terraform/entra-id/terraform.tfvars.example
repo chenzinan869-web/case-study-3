@@ -1,0 +1,4 @@
+# Copy this file to terraform.tfvars and replace placeholders before running terraform apply.
+tenant_domain         = "yourtenant.onmicrosoft.com"
+redirect_uris         = ["https://hr.innovatech.local", "http://localhost:8080"]
+initial_user_password = "ChangeMe_StrongTempPass123!"
