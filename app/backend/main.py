@@ -145,17 +145,21 @@ async def onboard_employee(
     user: TokenUser = Depends(require_roles("HR.Admin")),
     db: AsyncSession = Depends(get_db),
 ):
-    normalized_upn = payload.upn.lower()
+    derived_user = payload.linux_username.lower().strip()
+    normalized_upn = (
+        payload.upn.lower().strip()
+        if payload.upn and payload.upn.strip()
+        else f"{derived_user}@fontysict.nl"
+    )
+    derived_vm = (
+        payload.workstation_vm.strip()
+        if payload.workstation_vm and payload.workstation_vm.strip()
+        else f"vm-emp-{derived_user}"
+    )
+
     existing = await db.execute(select(Employee).where(Employee.upn == normalized_upn))
     if existing.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Employee UPN already exists")
-
-    derived_user = (
-        payload.linux_username.lower().strip()
-        if payload.linux_username
-        else normalized_upn.split("@")[0]
-    )
-    derived_vm = payload.workstation_vm or f"vm-emp-{derived_user}"
+        raise HTTPException(status_code=409, detail="Employee already exists")
 
     employee = Employee(
         upn=normalized_upn,
@@ -164,7 +168,7 @@ async def onboard_employee(
         role_claim=payload.role_claim,
         workstation_vm=derived_vm,
         linux_username=derived_user,
-        ssh_public_key=payload.ssh_public_key,
+        ssh_public_key=None,
         is_active=True,
     )
     db.add(employee)
@@ -181,7 +185,8 @@ async def onboard_employee(
         },
     )
 
-    await dispatch_lifecycle_webhook("employee.onboarded", employee, user.upn)
+    # Call 1 of 4
+    await dispatch_lifecycle_webhook("employee.onboarded", employee)
     await sync_active_workstations(db)
 
     return employee
@@ -207,9 +212,11 @@ async def update_employee(
     await db.refresh(employee)
 
     if was_active and not employee.is_active:
-        await dispatch_lifecycle_webhook("employee.offboarded", employee, user.upn)
+        # Call 2 of 4
+        await dispatch_lifecycle_webhook("employee.offboarded", employee)
     elif not was_active and employee.is_active:
-        await dispatch_lifecycle_webhook("employee.onboarded", employee, user.upn)
+        # Call 3 of 4
+        await dispatch_lifecycle_webhook("employee.onboarded", employee)
 
     await sync_active_workstations(db)
     return employee
@@ -231,7 +238,8 @@ async def offboard_employee(
     await db.commit()
     await db.refresh(employee)
 
-    webhook_res = await dispatch_lifecycle_webhook("employee.offboarded", employee, user.upn)
+    # Call 4 of 4
+    webhook_res = await dispatch_lifecycle_webhook("employee.offboarded", employee)
     sync_res = await sync_active_workstations(db)
     logger.info(
         "Employee offboarded and SSH key revoked",
