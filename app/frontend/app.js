@@ -1,5 +1,3 @@
-const cfg = window.INNOVATECH_CONFIG;
-
 const msalConfig = {
   auth: {
     clientId: cfg.clientId,
@@ -25,13 +23,11 @@ async function initAuth() {
 }
 
 async function signIn() {
-  const loginResp = await msalInstance.loginPopup({ scopes: ["openid", "profile", "email", ...apiScopes] });
-  msalInstance.setActiveAccount(loginResp.account);
-  renderSignedInState(loginResp.account);
+  await msalInstance.loginRedirect({ scopes: ["openid", "profile", "email", ...apiScopes] });
 }
 
 async function signOut() {
-  await msalInstance.logoutPopup();
+  await msalInstance.logoutRedirect();
 }
 
 async function getAccessToken() {
@@ -41,8 +37,7 @@ async function getAccessToken() {
     const resp = await msalInstance.acquireTokenSilent({ scopes: apiScopes, account });
     return resp.accessToken;
   } catch {
-    const resp = await msalInstance.acquireTokenPopup({ scopes: apiScopes, account });
-    return resp.accessToken;
+    await msalInstance.acquireTokenRedirect({ scopes: apiScopes, account });
   }
 }
 
@@ -151,4 +146,3 @@ async function offboardEmployee(id) {
 }
 
 initAuth();
-        
