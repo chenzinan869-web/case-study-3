@@ -1,8 +1,0 @@
-# Copy this file to terraform.tfvars and replace placeholders before running terraform apply.
-subscription_id     = "00000000-0000-0000-0000-000000000000"
-resource_group_name = "rg-innovatech-cs3-prod"
-location            = "westeurope"
-aks_cluster_name    = "aks-innovatech-hr"
-aks_node_count      = 1
-aks_vm_size         = "Standard_B2s"
-environment         = "production"
