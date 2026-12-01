@@ -1,3 +1,5 @@
+const cfg = window.INNOVATECH_CONFIG;
+
 const msalConfig = {
   auth: {
     clientId: cfg.clientId,
@@ -10,7 +12,7 @@ const msalConfig = {
   }
 };
 
-const apiScopes = [`api://${cfg.clientId}/access_as_user`];
+const apiScopes = ["api://innovatech-hr-portal/access_as_user"];
 const msalInstance = new msal.PublicClientApplication(msalConfig);
 
 async function initAuth() {
