@@ -12,7 +12,7 @@
 
   backend "azurerm" {
     resource_group_name  = "rg-innovatech-nca3"
-    storage_account_name = "<PASTE_YOUR_STORAGE_ACCOUNT_NAME>"
+    storage_account_name = "stinnovatechtf28688"
     container_name       = "tfstate"
     key                  = "workstations.terraform.tfstate"
   }
