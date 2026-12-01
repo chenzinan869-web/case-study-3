@@ -1,4 +1,9 @@
+import asyncio
+import json
+import os
+import urllib.request
 from contextlib import asynccontextmanager
+
 from fastapi import Depends, FastAPI, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,6 +16,69 @@ from schemas import EmployeeCreate, EmployeeOut, EmployeeUpdate, WorkspaceRespon
 from webhooks import dispatch_lifecycle_webhook
 
 logger = configure_logging()
+
+
+def trigger_workstation_sync(active_employees: list[dict]) -> dict:
+    """
+    Sends the full active employee map to GitHub Actions repository_dispatch
+    so Terraform creates new Azure VMs and destroys offboarded VMs automatically.
+    """
+    gh_pat = os.getenv("GH_PAT", "")
+    repo = os.getenv("GITHUB_REPO", "chenzinan869-web/case-study-3")
+    if not gh_pat:
+        return {"status": "skipped", "reason": "GH_PAT not configured"}
+
+    employees_map = {}
+    for emp in active_employees:
+        dept = emp.get("department", "")
+        raw_user = emp.get("linux_username") or ""
+        if dept in ("Engineering", "Finance") and raw_user.strip():
+            username = raw_user.lower().strip()
+            employees_map[username] = {
+                "linux_username": username,
+                "department": dept,
+            }
+
+    payload = json.dumps({
+        "event_type": "employee-lifecycle",
+        "client_payload": {
+            "employees_json": json.dumps(employees_map)
+        },
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/dispatches",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {gh_pat}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return {
+            "status": "dispatched",
+            "http_status": resp.status,
+            "employees": list(employees_map.keys()),
+        }
+
+
+async def sync_active_workstations(db: AsyncSession) -> dict:
+    result = await db.execute(select(Employee).where(Employee.is_active.is_(True)))
+    active_rows = result.scalars().all()
+    active_list = [
+        {"linux_username": row.linux_username, "department": row.department}
+        for row in active_rows
+    ]
+    try:
+        sync_res = await asyncio.to_thread(trigger_workstation_sync, active_list)
+        logger.info("GitHub Actions workstation sync triggered", extra={"sync": sync_res})
+        return sync_res
+    except Exception as exc:
+        logger.error("Failed to dispatch GitHub Actions workstation sync", extra={"error": str(exc)})
+        return {"status": "error", "detail": str(exc)}
 
 
 @asynccontextmanager
@@ -82,13 +150,20 @@ async def onboard_employee(
     if existing.scalar_one_or_none():
         raise HTTPException(status_code=409, detail="Employee UPN already exists")
 
+    derived_user = (
+        payload.linux_username.lower().strip()
+        if payload.linux_username
+        else normalized_upn.split("@")[0]
+    )
+    derived_vm = payload.workstation_vm or f"vm-emp-{derived_user}"
+
     employee = Employee(
         upn=normalized_upn,
         full_name=payload.full_name,
         department=payload.department,
         role_claim=payload.role_claim,
-        workstation_vm=payload.workstation_vm,
-        linux_username=payload.linux_username,
+        workstation_vm=derived_vm,
+        linux_username=derived_user,
         ssh_public_key=payload.ssh_public_key,
         is_active=True,
     )
@@ -106,8 +181,8 @@ async def onboard_employee(
         },
     )
 
-    if employee.workstation_vm and employee.linux_username:
-        await dispatch_lifecycle_webhook("employee.onboarded", employee, user.upn)
+    await dispatch_lifecycle_webhook("employee.onboarded", employee, user.upn)
+    await sync_active_workstations(db)
 
     return employee
 
@@ -133,9 +208,10 @@ async def update_employee(
 
     if was_active and not employee.is_active:
         await dispatch_lifecycle_webhook("employee.offboarded", employee, user.upn)
-    elif not was_active and employee.is_active and employee.workstation_vm:
+    elif not was_active and employee.is_active:
         await dispatch_lifecycle_webhook("employee.onboarded", employee, user.upn)
 
+    await sync_active_workstations(db)
     return employee
 
 
@@ -156,6 +232,7 @@ async def offboard_employee(
     await db.refresh(employee)
 
     webhook_res = await dispatch_lifecycle_webhook("employee.offboarded", employee, user.upn)
+    sync_res = await sync_active_workstations(db)
     logger.info(
         "Employee offboarded and SSH key revoked",
         extra={
@@ -165,7 +242,12 @@ async def offboard_employee(
             "action": "DELETE /api/employees",
         },
     )
-    return {"status": "offboarded", "upn": employee.upn, "webhook": webhook_res}
+    return {
+        "status": "offboarded",
+        "upn": employee.upn,
+        "webhook": webhook_res,
+        "workstation_sync": sync_res,
+    }
 
 
 # --- Department Workspace Endpoints (Zero Trust Role Scoped) ---
@@ -174,17 +256,19 @@ async def get_engineering_workspace(
     user: TokenUser = Depends(require_roles("Employee.Engineering")),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(Employee).where(Employee.upn == user.upn, Employee.is_active.is_(True)))
+    result = await db.execute(
+        select(Employee).where(Employee.upn == user.upn, Employee.is_active.is_(True))
+    )
     emp = result.scalar_one_or_none()
-    vm = emp.workstation_vm if emp and emp.workstation_vm else "192.168.56.11"
+    vm = emp.workstation_vm if emp and emp.workstation_vm else "vm-emp-abdi (10.20.1.4)"
     linux_user = emp.linux_username if emp and emp.linux_username else "abdi"
 
     return WorkspaceResponse(
         department="Engineering",
         assigned_vm=vm,
         linux_username=linux_user,
-        ssh_command=f"ssh -i ~/.ssh/innovatech/id_ed25519_abdi {linux_user}@{vm}",
-        approved_tools=["docker-ce", "kubectl", "terraform", "git", "python3-venv"],
+        ssh_command=f"az vm run-command invoke -g rg-innovatech-nca3 -n {vm} --command-id RunShellScript",
+        approved_tools=["docker.io", "git", "python3-pip", "python3-venv", "jq"],
     )
 
 
@@ -193,15 +277,17 @@ async def get_finance_workspace(
     user: TokenUser = Depends(require_roles("Employee.Finance")),
     db: AsyncSession = Depends(get_db),
 ):
-    result = await db.execute(select(Employee).where(Employee.upn == user.upn, Employee.is_active.is_(True)))
+    result = await db.execute(
+        select(Employee).where(Employee.upn == user.upn, Employee.is_active.is_(True))
+    )
     emp = result.scalar_one_or_none()
-    vm = emp.workstation_vm if emp and emp.workstation_vm else "192.168.56.12"
+    vm = emp.workstation_vm if emp and emp.workstation_vm else "vm-emp-obida (10.20.1.5)"
     linux_user = emp.linux_username if emp and emp.linux_username else "obida"
 
     return WorkspaceResponse(
         department="Finance",
         assigned_vm=vm,
         linux_username=linux_user,
-        ssh_command=f"ssh -i ~/.ssh/innovatech/id_ed25519_obida {linux_user}@{vm}",
-        approved_tools=["gnucash", "libreoffice-calc", "python3-pandas", "gpg"],
+        ssh_command=f"az vm run-command invoke -g rg-innovatech-nca3 -n {vm} --command-id RunShellScript",
+        approved_tools=["gnucash", "libreoffice-calc", "curl"],
     )

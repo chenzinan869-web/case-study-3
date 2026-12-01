@@ -53,10 +53,6 @@
 
       <form id="onboard-form" class="form-grid" onsubmit="onboardEmployee(event)">
         <div class="field">
-          <label for="f-upn">Entra ID UPN</label>
-          <input id="f-upn" placeholder="abdi.eng@tenant.onmicrosoft.com" required />
-        </div>
-        <div class="field">
           <label for="f-name">Full Name</label>
           <input id="f-name" placeholder="Abdi" required />
         </div>
@@ -77,16 +73,8 @@
           </select>
         </div>
         <div class="field">
-          <label for="f-vm">NETLAB Workstation IP</label>
-          <input id="f-vm" placeholder="192.168.56.11" />
-        </div>
-        <div class="field">
           <label for="f-linux">Linux Username</label>
-          <input id="f-linux" placeholder="abdi" />
-        </div>
-        <div class="field">
-          <label for="f-ssh">SSH ED25519 Public Key</label>
-          <input id="f-ssh" placeholder="ssh-ed25519 AAAAC3..." />
+          <input id="f-linux" placeholder="abdi" required />
         </div>
         <div class="form-submit">
           <button type="submit">Onboard &amp; Trigger Ansible</button>

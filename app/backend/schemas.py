@@ -8,12 +8,12 @@ RoleClaimType = Literal["HR.Admin", "Employee.Engineering", "Employee.Finance"]
 
 
 class EmployeeCreate(BaseModel):
-    upn: str = Field(..., examples=["abdi.eng@tenant.onmicrosoft.com"])
     full_name: str = Field(..., examples=["Abdi"])
     department: DepartmentType
     role_claim: RoleClaimType
-    workstation_vm: str | None = Field(default=None, examples=["vm-eng-01"])
-    linux_username: str | None = Field(default=None, examples=["abdi"])
+    linux_username: str = Field(..., examples=["abdi"])
+    upn: str | None = Field(default=None)
+    workstation_vm: str | None = Field(default=None)
     ssh_public_key: str | None = Field(default=None)
 
 
@@ -43,7 +43,7 @@ class EmployeeOut(BaseModel):
         from_attributes = True
 
 
-class WorkspaceResponse(BaseModel): 
+class WorkspaceResponse(BaseModel):
     department: str
     assigned_vm: str
     linux_username: str

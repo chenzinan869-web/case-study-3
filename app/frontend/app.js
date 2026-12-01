@@ -118,14 +118,15 @@ async function loadAllEmployees() {
 
 async function onboardEmployee(event) {
   event.preventDefault();
+  const linuxUser = document.getElementById("f-linux").value.trim().toLowerCase();
   const payload = {
-    upn: document.getElementById("f-upn").value.trim(),
     full_name: document.getElementById("f-name").value.trim(),
     department: document.getElementById("f-dept").value,
     role_claim: document.getElementById("f-role").value,
-    workstation_vm: document.getElementById("f-vm").value.trim() || null,
-    linux_username: document.getElementById("f-linux").value.trim() || null,
-    ssh_public_key: document.getElementById("f-ssh").value.trim() || null
+    linux_username: linuxUser,
+    upn: `${linuxUser}@fontysict.nl`,
+    workstation_vm: `vm-emp-${linuxUser}`,
+    ssh_public_key: null
   };
   try {
     const created = await apiFetch("/api/employees", { method: "POST", body: JSON.stringify(payload) });
