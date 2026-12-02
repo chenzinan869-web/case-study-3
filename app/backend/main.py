@@ -4,12 +4,13 @@ import os
 import urllib.request
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import TokenUser, require_roles, verify_entra_jwt
 from database import Base, engine, get_db
+from email_service import send_lifecycle_email
 from logging_config import configure_logging
 from models import Employee
 from schemas import EmployeeCreate, EmployeeOut, EmployeeUpdate, WorkspaceResponse
@@ -142,6 +143,7 @@ async def list_employees(
 )
 async def onboard_employee(
     payload: EmployeeCreate,
+    background_tasks: BackgroundTasks,
     user: TokenUser = Depends(require_roles("HR.Admin")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -172,6 +174,13 @@ async def onboard_employee(
         await db.refresh(existing_emp)
         await dispatch_lifecycle_webhook("employee.onboarded", existing_emp)
         await sync_active_workstations(db)
+        background_tasks.add_task(
+            send_lifecycle_email,
+            recipient=existing_emp.upn,
+            full_name=existing_emp.full_name,
+            department=existing_emp.department,
+            action="onboard",
+        )
         return existing_emp
 
     employee = Employee(
@@ -201,6 +210,13 @@ async def onboard_employee(
     # Call 1 of 4
     await dispatch_lifecycle_webhook("employee.onboarded", employee)
     await sync_active_workstations(db)
+    background_tasks.add_task(
+        send_lifecycle_email,
+        recipient=employee.upn,
+        full_name=employee.full_name,
+        department=employee.department,
+        action="onboard",
+    )
 
     return employee
 
@@ -209,6 +225,7 @@ async def onboard_employee(
 async def update_employee(
     employee_id: int,
     payload: EmployeeUpdate,
+    background_tasks: BackgroundTasks,
     user: TokenUser = Depends(require_roles("HR.Admin")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -227,9 +244,23 @@ async def update_employee(
     if was_active and not employee.is_active:
         # Call 2 of 4
         await dispatch_lifecycle_webhook("employee.offboarded", employee)
+        background_tasks.add_task(
+            send_lifecycle_email,
+            recipient=employee.upn,
+            full_name=employee.full_name,
+            department=employee.department,
+            action="offboard",
+        )
     elif not was_active and employee.is_active:
         # Call 3 of 4
         await dispatch_lifecycle_webhook("employee.onboarded", employee)
+        background_tasks.add_task(
+            send_lifecycle_email,
+            recipient=employee.upn,
+            full_name=employee.full_name,
+            department=employee.department,
+            action="onboard",
+        )
 
     await sync_active_workstations(db)
     return employee
@@ -238,6 +269,7 @@ async def update_employee(
 @app.delete("/api/employees/{employee_id}", status_code=status.HTTP_200_OK, tags=["HR.Admin"])
 async def offboard_employee(
     employee_id: int,
+    background_tasks: BackgroundTasks,
     user: TokenUser = Depends(require_roles("HR.Admin")),
     db: AsyncSession = Depends(get_db),
 ):
@@ -254,6 +286,13 @@ async def offboard_employee(
     # Call 4 of 4
     webhook_res = await dispatch_lifecycle_webhook("employee.offboarded", employee)
     sync_res = await sync_active_workstations(db)
+    background_tasks.add_task(
+        send_lifecycle_email,
+        recipient=employee.upn,
+        full_name=employee.full_name,
+        department=employee.department,
+        action="offboard",
+    )
     logger.info(
         "Employee offboarded and SSH key revoked",
         extra={

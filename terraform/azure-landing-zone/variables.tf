@@ -1,4 +1,4 @@
-﻿variable "project_name" {
+variable "project_name" {
   type    = string
   default = "innovatech-nca3"
 }
@@ -17,7 +17,7 @@ variable "aks_vm_size" {
 variable "aks_node_count" {
   type    = number
   default = 1
-}
+} 
 
 variable "hr_portal_operator_group_object_id" {
   description = "Object ID of sg-innovatech-hr-portal-operators from terraform/entra-id"
