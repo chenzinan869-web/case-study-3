@@ -16,8 +16,13 @@ jobs:
       - name: Setup Grafana k6
         uses: grafana/setup-k6-action@v1
 
-      - name: Build HR Backend Image for Benchmark
-        run: docker build -t hr-backend:bench ./app/backend
+      - name: Build HR Backend Image & Detect Container Port
+        run: |
+          docker build -t hr-backend:bench ./app/backend
+          APP_PORT=$(grep -E '^EXPOSE ' app/backend/Dockerfile | awk '{print $2}' | head -n1)
+          APP_PORT=${APP_PORT:-8000}
+          echo "APP_PORT=$APP_PORT" >> $GITHUB_ENV
+          echo "Detected backend container port: $APP_PORT"
 
       - name: Benchmark 1 — Docker Swarm (3 Replicas)
         run: |
@@ -26,13 +31,36 @@ jobs:
           docker service create --name postgres --network hr-net \
             -e POSTGRES_USER=hradmin -e POSTGRES_PASSWORD=benchpass -e POSTGRES_DB=hrdb \
             postgres:16-alpine
-          sleep 8
-          docker service create --name hr-backend --network hr-net --replicas 3 -p 8081:8000 \
+
+          for i in $(seq 1 30); do
+            TASK_STATE=$(docker service ps postgres --format '{{.CurrentState}}' | head -n1)
+            echo "Postgres state: $TASK_STATE"
+            echo "$TASK_STATE" | grep -q "^Running" && break
+            sleep 2
+          done
+
+          docker service create --name hr-backend --network hr-net --replicas 3 -p 8081:${APP_PORT} \
             -e DATABASE_URL=postgresql+asyncpg://hradmin:benchpass@postgres:5432/hrdb \
             -e ENTRA_TENANT_ID=benchmark-tenant -e ENTRA_CLIENT_ID=benchmark-client \
             hr-backend:bench
-          sleep 10
-          BASE_URL=http://localhost:8081 k6 run --summary-export=swarm-summary.json tests/performance/k6-hr-portal.js
+
+          READY=0
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8081/healthz > /dev/null; then
+              READY=1
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$READY" -ne 1 ]; then
+            echo "ERROR: hr-backend did not become healthy on port 8081"
+            docker service ps hr-backend --no-trunc
+            docker service logs hr-backend
+            exit 1
+          fi
+
+          BASE_URL=http://127.0.0.1:8081 k6 run --summary-export=swarm-summary.json tests/performance/k6-hr-portal.js
           docker service rm hr-backend postgres
           docker swarm leave --force
 
@@ -43,19 +71,24 @@ jobs:
           kubectl create deployment postgres --image=postgres:16-alpine
           kubectl set env deployment/postgres POSTGRES_USER=hradmin POSTGRES_PASSWORD=benchpass POSTGRES_DB=hrdb
           kubectl expose deployment postgres --port=5432
-          kubectl rollout status deployment/postgres --timeout=60s
+          kubectl rollout status deployment/postgres --timeout=90s
 
           kubectl create deployment hr-backend --image=hr-backend:bench --replicas=3
           kubectl set env deployment/hr-backend \
             DATABASE_URL=postgresql+asyncpg://hradmin:benchpass@postgres:5432/hrdb \
             ENTRA_TENANT_ID=benchmark-tenant ENTRA_CLIENT_ID=benchmark-client
-          kubectl expose deployment hr-backend --type=NodePort --port=8000
-          kubectl rollout status deployment/hr-backend --timeout=60s
+          kubectl expose deployment hr-backend --type=NodePort --port=${APP_PORT}
+          kubectl rollout status deployment/hr-backend --timeout=90s
 
-          kubectl port-forward svc/hr-backend 8082:8000 &
+          kubectl port-forward svc/hr-backend 8082:${APP_PORT} &
           PF_PID=$!
-          sleep 3
-          BASE_URL=http://localhost:8082 k6 run --summary-export=k8s-summary.json tests/performance/k6-hr-portal.js
+
+          for i in $(seq 1 20); do
+            curl -sf http://127.0.0.1:8082/healthz > /dev/null && break
+            sleep 1
+          done
+
+          BASE_URL=http://127.0.0.1:8082 k6 run --summary-export=k8s-summary.json tests/performance/k6-hr-portal.js
           kill $PF_PID || true
           kind delete cluster --name bench-k8s
 
@@ -66,4 +99,3 @@ jobs:
           path: |
             swarm-summary.json
             k8s-summary.json
-            
