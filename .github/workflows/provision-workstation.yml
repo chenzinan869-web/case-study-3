@@ -10,6 +10,11 @@ on:
         required: true
         default: '{"abdi":{"linux_username":"abdi","department":"Engineering"},"obida":{"linux_username":"obida","department":"Finance"}}'
 
+concurrency:
+  group: terraform-azure-workstations
+  cancel-in-progress: false
+
+
 permissions:
   contents: read
 
