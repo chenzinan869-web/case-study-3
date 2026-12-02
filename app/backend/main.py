@@ -157,9 +157,22 @@ async def onboard_employee(
         else f"vm-emp-{derived_user}"
     )
 
-    existing = await db.execute(select(Employee).where(Employee.upn == normalized_upn))
-    if existing.scalar_one_or_none():
-        raise HTTPException(status_code=409, detail="Employee already exists")
+    existing_query = await db.execute(select(Employee).where(Employee.upn == normalized_upn))
+    existing_emp = existing_query.scalar_one_or_none()
+    if existing_emp:
+        if existing_emp.is_active:
+            raise HTTPException(status_code=409, detail="Employee already exists")
+        existing_emp.full_name = payload.full_name
+        existing_emp.department = payload.department
+        existing_emp.role_claim = payload.role_claim
+        existing_emp.workstation_vm = derived_vm
+        existing_emp.linux_username = derived_user
+        existing_emp.is_active = True
+        await db.commit()
+        await db.refresh(existing_emp)
+        await dispatch_lifecycle_webhook("employee.onboarded", existing_emp)
+        await sync_active_workstations(db)
+        return existing_emp
 
     employee = Employee(
         upn=normalized_upn,
