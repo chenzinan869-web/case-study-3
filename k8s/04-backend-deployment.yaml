@@ -5,6 +5,8 @@ metadata:
   namespace: innovatech-hr
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: hr-backend
@@ -32,6 +34,8 @@ spec:
                 name: hr-portal-config
             - secretRef:
                 name: hr-portal-secrets
+            - secretRef:
+                name: hr-smtp-secret
           resources:
             requests:
               cpu: 150m
