@@ -10,13 +10,14 @@ SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
 SMTP_USER = os.getenv("SMTP_USER", "")
 SMTP_PASS = os.getenv("SMTP_PASS", "")
 EMAIL_ENABLED = os.getenv("EMAIL_ENABLED", "false").lower() == "true"
+SMTP_NOTIFY_TO = os.getenv("SMTP_NOTIFY_TO", "").strip()
 
 
 def send_lifecycle_email(recipient: str, full_name: str, department: str, action: str) -> dict:
     """Sends an automated onboarding or offboarding notification email via STARTTLS SMTP."""
+    recipient = SMTP_NOTIFY_TO or recipient
     if not recipient:
         return {"status": "skipped", "reason": "no recipient email provided"}
-
     subject = (
         f"[Innovatech HR] Welcome to {department} — Your Workstation is Provisioning"
         if action == "onboard"
