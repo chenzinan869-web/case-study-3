@@ -73,21 +73,25 @@ jobs:
           terraform output -json provisioned_vms > /tmp/provisioned_vms.json
           cat /tmp/provisioned_vms.json
 
-      - name: Run Ansible CIS Level 1 & Department Playbook via Azure VM Agent
-        run: |
+        - name: Run Ansible CIS Level 1 & Department Playbook via Azure VM Agent
+          run: |
           PLAYBOOK_B64=$(base64 -w 0 ansible/playbooks/provision_azure.yml)
           jq -c '.[]' /tmp/provisioned_vms.json | while read -r vm; do
             VM_NAME=$(echo "$vm" | jq -r '.vm_name')
             DEPT=$(echo "$vm" | jq -r '.department')
             USER_NAME=$(echo "$vm" | jq -r '.linux_username')
-            echo "=== Provisioning ${VM_NAME} (${DEPT}) for user ${USER_NAME} ==="
+            echo "=== Starting parallel provisioning for ${VM_NAME} (${DEPT}) ==="
             az vm run-command invoke \
               --resource-group rg-innovatech-nca3 \
               --name "${VM_NAME}" \
               --command-id RunShellScript \
               --scripts "
                 export DEBIAN_FRONTEND=noninteractive
-                apt-get update -qq && apt-get install -y -qq ansible > /dev/null
+                if [ ! -f /swapfile ]; then
+                  fallocate -l 1G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+                  echo '/swapfile none swap sw 0 0' >> /etc/fstab
+                fi
+                apt-get update -qq && apt-get install -y -qq --no-install-recommends ansible > /dev/null
                 echo '${PLAYBOOK_B64}' | base64 -d > /tmp/provision_azure.yml
                 ansible-playbook -i 'localhost,' -c local \
                   -e 'target_user=${USER_NAME}' \
