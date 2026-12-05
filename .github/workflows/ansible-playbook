@@ -1,4 +1,0 @@
-- name: Configure Azure Workstation with Ansible
-        env:
-          ANSIBLE_CONFIG: ansible/ansible.cfg
-        run: ansible-playbook -i ansible/inventory/hosts.ini ansible/playbooks/workstation.yml
