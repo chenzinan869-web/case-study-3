@@ -14,7 +14,6 @@ concurrency:
   group: terraform-azure-workstations
   cancel-in-progress: false
 
-
 permissions:
   contents: read
 
@@ -73,8 +72,8 @@ jobs:
           terraform output -json provisioned_vms > /tmp/provisioned_vms.json
           cat /tmp/provisioned_vms.json
 
-        - name: Run Ansible CIS Level 1 & Department Playbook via Azure VM Agent
-          run: |
+      - name: Run Ansible CIS Level 1 & Department Playbook via Azure VM Agent
+        run: |
           PLAYBOOK_B64=$(base64 -w 0 ansible/playbooks/provision_azure.yml)
           jq -c '.[]' /tmp/provisioned_vms.json | while read -r vm; do
             VM_NAME=$(echo "$vm" | jq -r '.vm_name')
@@ -97,5 +96,6 @@ jobs:
                   -e 'target_user=${USER_NAME}' \
                   -e 'department=${DEPT}' \
                   /tmp/provision_azure.yml
-              "
+              " &
           done
+          wait
