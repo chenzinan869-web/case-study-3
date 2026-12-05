@@ -127,6 +127,38 @@
         content: "Innovatech Solutions — Finance Workstation (CIS Level 1 Hardened & Segmented)\n"
       when: department == "Finance"
 
+    # --- Lightweight Ubuntu Desktop UI (XFCE + XRDP) ---
+
+    - name: Set desktop login password for employee Ubuntu session
+      user:
+        name: "{{ target_user }}"
+        password: "{{ 'Innovatech2026!' | password_hash('sha512') }}"
+        update_password: always
+
+    - name: Install lightweight Ubuntu XFCE desktop and XRDP
+      apt:
+        install_recommends: false
+        lock_timeout: 300
+        name:
+          - xfce4
+          - xfce4-terminal
+          - xrdp
+        state: present
+
+    - name: Configure XFCE as default Ubuntu desktop session
+      copy:
+        dest: "/home/{{ target_user }}/.xsession"
+        owner: "{{ target_user }}"
+        group: "{{ target_user }}"
+        mode: "0644"
+        content: "xfce4-session\n"
+
+    - name: Enable and start XRDP service
+      service:
+        name: xrdp
+        state: started
+        enabled: true
+
   handlers:
     - name: Restart SSH
       service:
