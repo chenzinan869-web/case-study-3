@@ -59,12 +59,21 @@
         state: enabled
         policy: deny
 
-    - name: Create employee Linux user account
+    - name: Create employee Linux user account (least privilege / non-admin)
       user:
         name: "{{ target_user }}"
         shell: /bin/bash
+        groups: ""
+        append: false
         create_home: true
         state: present
+
+    - name: Authorize employee SSH public key for direct login
+      authorized_key:
+        user: "{{ target_user }}"
+        state: present
+        key: "{{ employee_ssh_pub_key }}"
+      when: employee_ssh_pub_key is defined and employee_ssh_pub_key | length > 0
 
     # --- Department-Specific Tooling (REQ-NCA-P3-02 & REQ-NCA-P3-03) ---
 
