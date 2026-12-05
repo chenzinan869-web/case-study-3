@@ -3,22 +3,33 @@
   hosts: all
   become: true
   gather_facts: true
+  gather_subset:
+    - "!all"
+    - "min"
+
+  environment:
+    DEBIAN_FRONTEND: noninteractive
 
   tasks:
-    - name: Create 1GB swapfile for Standard_B1s memory stability
+    - name: Create and persist 1GB swapfile for Standard_B1s memory stability
       shell: |
         if [ ! -f /swapfile ]; then
           fallocate -l 1G /swapfile
           chmod 600 /swapfile
           mkswap /swapfile
           swapon /swapfile
+          echo '/swapfile none swap sw 0 0' >> /etc/fstab
         fi
       args:
         executable: /bin/bash
+        creates: /swapfile
 
     - name: Update apt cache and install baseline security packages
       apt:
         update_cache: true
+        cache_valid_time: 3600
+        install_recommends: false
+        lock_timeout: 300
         name:
           - ufw
           - fail2ban
@@ -59,6 +70,8 @@
 
     - name: Install Engineering developer & cloud packages
       apt:
+        install_recommends: false
+        lock_timeout: 300
         name:
           - git
           - docker.io
@@ -84,6 +97,8 @@
 
     - name: Install Finance accounting & spreadsheet packages
       apt:
+        install_recommends: false
+        lock_timeout: 300
         name:
           - libreoffice-calc
           - gnucash
