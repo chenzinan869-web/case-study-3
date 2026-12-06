@@ -90,7 +90,7 @@ jobs:
             --resource-group rg-innovatech-nca3 \
             --nsg-name nsg-workstation-engineering \
             --name Allow-GitHub-Runner-SSH \
-            --priority 105 \
+            --priority 110 \
             --source-address-prefixes "${RUNNER_IP}/32" \
             --destination-port-ranges 22 \
             --access Allow \
