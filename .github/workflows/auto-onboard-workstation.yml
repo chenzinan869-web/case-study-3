@@ -51,6 +51,20 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
+      - name: Export ARM Environment Variables for Terraform
+        env:
+          AZURE_CREDS: ${{ secrets.AZURE_CREDENTIALS }}
+        run: |
+          CLIENT_ID=$(echo "$AZURE_CREDS" | jq -r '.clientId')
+          CLIENT_SECRET=$(echo "$AZURE_CREDS" | jq -r '.clientSecret')
+          SUBSCRIPTION_ID=$(echo "$AZURE_CREDS" | jq -r '.subscriptionId')
+          TENANT_ID=$(echo "$AZURE_CREDS" | jq -r '.tenantId')
+          echo "::add-mask::$CLIENT_SECRET"
+          echo "ARM_CLIENT_ID=$CLIENT_ID" >> "$GITHUB_ENV"
+          echo "ARM_CLIENT_SECRET=$CLIENT_SECRET" >> "$GITHUB_ENV"
+          echo "ARM_SUBSCRIPTION_ID=$SUBSCRIPTION_ID" >> "$GITHUB_ENV"
+          echo "ARM_TENANT_ID=$TENANT_ID" >> "$GITHUB_ENV"
+
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -117,7 +131,7 @@ jobs:
           ============================================================
           Username          : ${EMP_USER}
           Department        : ${EMP_DEPT}
-          Workstation VM    : vm-emp-${EMP_USER} (${{ steps.tf.outputs.target_ip }})  
+          Workstation VM    : vm-emp-${EMP_USER} (${{ steps.tf.outputs.target_ip }})
           Jump Host IP      : ${{ steps.tf.outputs.jump_ip }}
           Temporary Password: ${{ secrets.VM_USER_PASSWORD }}
 
