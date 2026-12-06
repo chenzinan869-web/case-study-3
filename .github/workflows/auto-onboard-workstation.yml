@@ -128,7 +128,7 @@ jobs:
             "ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyJump=azureadmin@${{ steps.tf.outputs.jump_ip }}'" \
             > ansible/inventory/dynamic_hosts.ini
 
-          ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/workstations.yml
+          ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/provision_azure.yml
 
       - name: Remove Temporary GitHub Runner NSG Rule
         if: always()
