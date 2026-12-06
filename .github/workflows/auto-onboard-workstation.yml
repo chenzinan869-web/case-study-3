@@ -115,18 +115,18 @@ jobs:
              sudo chown -R ${EMP_USER}:${EMP_USER} /home/${EMP_USER}"
 
           DEPT_LOWER=$(echo "$EMP_DEPT" | tr '[:upper:]' '[:lower:]')
-          cat <<EOF > ansible/inventory/dynamic_hosts.ini
-[${DEPT_LOWER}_vms]
-vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} emp_username=${EMP_USER}
-
-[workstations:children]
-${DEPT_LOWER}_vms
-
-[workstations:vars]
-ansible_user=azureadmin
-ansible_ssh_private_key_file=~/.ssh/innovatech_admin
-ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyJump=azureadmin@${{ steps.tf.outputs.jump_ip }}'
-EOF
+          printf '%s\n' \
+            "[${DEPT_LOWER}_vms]" \
+            "vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} emp_username=${EMP_USER}" \
+            "" \
+            "[workstations:children]" \
+            "${DEPT_LOWER}_vms" \
+            "" \
+            "[workstations:vars]" \
+            "ansible_user=azureadmin" \
+            "ansible_ssh_private_key_file=~/.ssh/innovatech_admin" \
+            "ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyJump=azureadmin@${{ steps.tf.outputs.jump_ip }}'" \
+            > ansible/inventory/dynamic_hosts.ini
 
           ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/workstations.yml
 
@@ -140,29 +140,29 @@ EOF
 
       - name: Generate Dynamic Launcher & Onboarding Guide
         run: |
-          cat <<EOF > Start-Innovatech-${EMP_USER}.bat
-@echo off
-start /min "" ssh -o StrictHostKeyChecking=accept-new -i "%USERPROFILE%\.ssh\innovatech_emp" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${EMP_USER}@${{ steps.tf.outputs.jump_ip }}
-timeout /t 3 /nobreak >nul
-mstsc /v:localhost:3390
-EOF
+          printf '%s\r\n' \
+            "@echo off" \
+            "start /min \"\" ssh -o StrictHostKeyChecking=accept-new -i \"%USERPROFILE%\\.ssh\\innovatech_emp\" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${EMP_USER}@${{ steps.tf.outputs.jump_ip }}" \
+            "timeout /t 3 /nobreak >nul" \
+            "mstsc /v:localhost:3390" \
+            > "Start-Innovatech-${EMP_USER}.bat"
 
-          cat <<EOF > Onboarding-${EMP_USER}.txt
-============================================================
-Innovatech Solutions - Workstation Access Details
-============================================================
-Username          : ${EMP_USER}
-Department        : ${EMP_DEPT}
-Workstation VM    : vm-emp-${EMP_USER} (${{ steps.tf.outputs.target_ip }})
-Jump Host IP      : ${{ steps.tf.outputs.jump_ip }}
-Temporary Password: ${{ secrets.VM_USER_PASSWORD }}
-
-How to Connect:
-1. Place your innovatech_emp private key in C:\Users\<YourWindowsUser>\.ssh\innovatech_emp
-2. Double-click Start-Innovatech-${EMP_USER}.bat on your Desktop.
-3. Sign in on the XRDP prompt (Session: Xorg) with the username and password above.
-============================================================
-EOF
+          printf '%s\r\n' \
+            "============================================================" \
+            "Innovatech Solutions - Workstation Access Details" \
+            "============================================================" \
+            "Username          : ${EMP_USER}" \
+            "Department        : ${EMP_DEPT}" \
+            "Workstation VM    : vm-emp-${EMP_USER} (${{ steps.tf.outputs.target_ip }})" \
+            "Jump Host IP      : ${{ steps.tf.outputs.jump_ip }}" \
+            "Temporary Password: ${{ secrets.VM_USER_PASSWORD }}" \
+            "" \
+            "How to Connect:" \
+            "1. Place your innovatech_emp private key in C:\\Users\\<YourWindowsUser>\\.ssh\\innovatech_emp" \
+            "2. Double-click Start-Innovatech-${EMP_USER}.bat on your Desktop." \
+            "3. Sign in on the XRDP prompt (Session: Xorg) with the username and password above." \
+            "============================================================" \
+            > "Onboarding-${EMP_USER}.txt"
 
       - name: Upload Onboarding Bundle Artifact
         uses: actions/upload-artifact@v4
