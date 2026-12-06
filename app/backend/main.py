@@ -22,7 +22,7 @@ logger = configure_logging()
 def trigger_workstation_sync(active_employees: list[dict]) -> dict:
     """
     Sends the full active employee map to GitHub Actions repository_dispatch
-    so Terraform creates new Azure VMs and destroys offboarded VMs automatically.
+    so Terraform destroys offboarded VMs automatically.
     """
     gh_pat = os.getenv("GH_PAT", "")
     repo = os.getenv("GITHUB_REPO", "chenzinan869-web/case-study-3")
@@ -63,6 +63,50 @@ def trigger_workstation_sync(active_employees: list[dict]) -> dict:
             "status": "dispatched",
             "http_status": resp.status,
             "employees": list(employees_map.keys()),
+        }
+
+
+def trigger_single_workstation_provision(
+    linux_username: str, department: str, recipient_email: str = "I580749@fontysict.nl"
+) -> dict:
+    """
+    Dispatches 'provision-workstation' to GitHub Actions (auto-onboard-workstation.yml)
+    to provision the VM, configure XRDP/UFW via Ansible, and generate the .bat launcher.
+    """
+    gh_pat = os.getenv("GH_PAT", "")
+    repo = os.getenv("GITHUB_REPO", "chenzinan869-web/case-study-3")
+    if not gh_pat:
+        return {"status": "skipped", "reason": "GH_PAT not configured"}
+
+    if department not in ("Engineering", "Finance") or not linux_username.strip():
+        return {"status": "skipped", "reason": "No workstation required for department"}
+
+    payload = json.dumps({
+        "event_type": "provision-workstation",
+        "client_payload": {
+            "username": linux_username.lower().strip(),
+            "email": recipient_email,
+            "department": department.strip(),
+        },
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/dispatches",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {gh_pat}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return {
+            "status": "dispatched",
+            "event_type": "provision-workstation",
+            "http_status": resp.status,
+            "username": linux_username.lower().strip(),
         }
 
 
@@ -173,13 +217,10 @@ async def onboard_employee(
         await db.commit()
         await db.refresh(existing_emp)
         await dispatch_lifecycle_webhook("employee.onboarded", existing_emp)
-        await sync_active_workstations(db)
-        background_tasks.add_task(
-            send_lifecycle_email,
-            recipient=existing_emp.upn,
-            full_name=existing_emp.full_name,
-            department=existing_emp.department,
-            action="onboard",
+        await asyncio.to_thread(
+            trigger_single_workstation_provision,
+            existing_emp.linux_username,
+            existing_emp.department,
         )
         return existing_emp
 
@@ -207,15 +248,11 @@ async def onboard_employee(
         },
     )
 
-    # Call 1 of 4
     await dispatch_lifecycle_webhook("employee.onboarded", employee)
-    await sync_active_workstations(db)
-    background_tasks.add_task(
-        send_lifecycle_email,
-        recipient=employee.upn,
-        full_name=employee.full_name,
-        department=employee.department,
-        action="onboard",
+    await asyncio.to_thread(
+        trigger_single_workstation_provision,
+        employee.linux_username,
+        employee.department,
     )
 
     return employee
@@ -242,7 +279,6 @@ async def update_employee(
     await db.refresh(employee)
 
     if was_active and not employee.is_active:
-        # Call 2 of 4
         await dispatch_lifecycle_webhook("employee.offboarded", employee)
         background_tasks.add_task(
             send_lifecycle_email,
@@ -251,18 +287,15 @@ async def update_employee(
             department=employee.department,
             action="offboard",
         )
+        await sync_active_workstations(db)
     elif not was_active and employee.is_active:
-        # Call 3 of 4
         await dispatch_lifecycle_webhook("employee.onboarded", employee)
-        background_tasks.add_task(
-            send_lifecycle_email,
-            recipient=employee.upn,
-            full_name=employee.full_name,
-            department=employee.department,
-            action="onboard",
+        await asyncio.to_thread(
+            trigger_single_workstation_provision,
+            employee.linux_username,
+            employee.department,
         )
 
-    await sync_active_workstations(db)
     return employee
 
 
@@ -283,7 +316,6 @@ async def offboard_employee(
     await db.commit()
     await db.refresh(employee)
 
-    # Call 4 of 4
     webhook_res = await dispatch_lifecycle_webhook("employee.offboarded", employee)
     sync_res = await sync_active_workstations(db)
     background_tasks.add_task(
