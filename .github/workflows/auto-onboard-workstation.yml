@@ -1,0 +1,129 @@
+name: Auto-Provision Employee Workstation
+
+on:
+  repository_dispatch:
+    types: [provision-workstation]
+  workflow_dispatch:
+    inputs:
+      username:
+        description: "Employee Linux username (e.g., abdi, obida, eng02)"
+        required: true
+      email:
+        description: "Employee email address"
+        required: true
+      department:
+        description: "Department (Engineering or Finance)"
+        required: true
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    env:
+      EMP_USER: ${{ github.event.client_payload.username || inputs.username }}
+      EMP_EMAIL: ${{ github.event.client_payload.email || inputs.email }}
+      EMP_DEPT: ${{ github.event.client_payload.department || inputs.department }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Update terraform/azure-workstations/employees.auto.tfvars.json
+        run: |
+          TFVARS="terraform/azure-workstations/employees.auto.tfvars.json"
+          [ -f "$TFVARS" ] || echo '{"employees":{}}' > "$TFVARS"
+
+          jq --arg u "$EMP_USER" --arg d "$EMP_DEPT" --arg k "${{ secrets.EMPLOYEE_SSH_PUB_KEY }}" \
+            '.employees[$u] = {"linux_username": $u, "department": $d, "ssh_public_key": $k}' \
+            "$TFVARS" > tmp.json && mv tmp.json "$TFVARS"
+
+      - name: Commit updated employees.auto.tfvars.json
+        run: |
+          git config user.name "innovatech-bot"
+          git config user.email "bot@innovatech.local"
+          git add terraform/azure-workstations/employees.auto.tfvars.json
+          git diff --cached --quiet || (git commit -m "Provision workstation for $EMP_USER ($EMP_DEPT)" && git push)
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Terraform Apply in azure-workstations
+        id: tf
+        working-directory: terraform/azure-workstations
+        env:
+          TF_VAR_admin_ssh_public_key: ${{ secrets.ADMIN_SSH_PUB_KEY }}
+        run: |
+          terraform init
+          terraform apply -auto-approve
+          JUMP_IP=$(terraform output -raw jump_host_public_ip)
+          TARGET_IP=$(terraform output -json provisioned_vms | jq -r --arg u "$EMP_USER" '.[$u].private_ip')
+          echo "jump_ip=$JUMP_IP" >> "$GITHUB_OUTPUT"
+          echo "target_ip=$TARGET_IP" >> "$GITHUB_OUTPUT"
+
+      - name: Run Ansible Hardening & Graphical Desktop Playbook
+        env:
+          VM_USER_PASSWORD: ${{ secrets.VM_USER_PASSWORD }}
+          EMPLOYEE_SSH_PUB_KEY: ${{ secrets.EMPLOYEE_SSH_PUB_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.ADMIN_SSH_PRIVATE_KEY }}" > ~/.ssh/innovatech_admin
+          chmod 600 ~/.ssh/innovatech_admin
+
+          # Ensure the new user can authenticate through the jump host (abdi VM)
+          ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin azureadmin@${{ steps.tf.outputs.jump_ip }} \
+            "sudo id -u ${EMP_USER} >/dev/null 2>&1 || sudo useradd -m -s /usr/sbin/nologin ${EMP_USER}; \
+             sudo mkdir -p /home/${EMP_USER}/.ssh && \
+             echo '${EMPLOYEE_SSH_PUB_KEY}' | sudo tee /home/${EMP_USER}/.ssh/authorized_keys >/dev/null && \
+             sudo chmod 700 /home/${EMP_USER}/.ssh && \
+             sudo chmod 600 /home/${EMP_USER}/.ssh/authorized_keys && \
+             sudo chown -R ${EMP_USER}:${EMP_USER} /home/${EMP_USER}"
+
+          DEPT_LOWER=$(echo "$EMP_DEPT" | tr '[:upper:]' '[:lower:]')
+          cat <<EOF > ansible/inventory/dynamic_hosts.ini
+          [${DEPT_LOWER}_vms]
+          vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} emp_username=${EMP_USER}
+
+          [workstations:children]
+          ${DEPT_LOWER}_vms
+
+          [workstations:vars]
+          ansible_user=azureadmin
+          ansible_ssh_private_key_file=~/.ssh/innovatech_admin
+          ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyJump=azureadmin@${{ steps.tf.outputs.jump_ip }}'
+          EOF
+
+          ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/workstations.yml
+
+      - name: Generate Personalized Windows Launcher
+        run: |
+          cat <<EOF > Start-Innovatech-${EMP_USER}.bat
+          @echo off
+          start /min "" ssh -o StrictHostKeyChecking=accept-new -i "%USERPROFILE%\.ssh\innovatech_emp" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${EMP_USER}@${{ steps.tf.outputs.jump_ip }}
+          timeout /t 3 /nobreak >nul
+          mstsc /v:localhost:3390
+          EOF
+
+      - name: Email Launcher to Employee
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: ${{ secrets.SMTP_HOST }}
+          server_port: 587
+          username: ${{ secrets.SMTP_USER }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "Your Innovatech Workstation Access & Desktop Launcher"
+          to: ${{ env.EMP_EMAIL }}
+          from: "Innovatech HR & IT <${{ secrets.SMTP_USER }}>"
+          attachments: Start-Innovatech-${{ env.EMP_USER }}.bat
+          body: |
+            Hi ${{ env.EMP_USER }},
+
+            Your ${{ env.EMP_DEPT }} workstation (${{ steps.tf.outputs.target_ip }}) is ready.
+
+            Username: ${{ env.EMP_USER }}
+            Temporary Password: ${{ secrets.VM_USER_PASSWORD }}
+
+            How to Connect:
+            1. Place your innovatech_emp private key in C:\Users\${{ env.EMP_USER }}\.ssh\innovatech_emp
+            2. Save the attached Start-Innovatech-${{ env.EMP_USER }}.bat file to your Desktop and double-click it.
+            3. Sign in on the Remote Desktop prompt with your username and password above.
