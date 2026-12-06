@@ -37,6 +37,18 @@ variable "admin_ssh_public_key" {
   description = "SSH public key for local administrative access"
 }
 
+variable "allowed_ssh_cidrs" {
+  type        = list(string)
+  description = "Trusted public IPv4 CIDR ranges allowed to reach the SSH jump host"
+  default     = ["84.28.64.0/20"]
+}
+
+variable "jump_host_employee_key" {
+  type        = string
+  description = "Map key of the workstation that holds the single Public IP jump endpoint"
+  default     = "abdi"
+}
+
 variable "employees" {
   type = map(object({
     linux_username = string
@@ -62,6 +74,17 @@ resource "azurerm_subnet" "workstations_subnet" {
   address_prefixes     = ["10.20.1.0/24"]
 }
 
+# --- Single Static Public IP for SSH Jump Entry ---
+
+resource "azurerm_public_ip" "workstations_jump_pip" {
+  count               = contains(keys(var.employees), var.jump_host_employee_key) ? 1 : 0
+  name                = "vnet-innovatech-workstations-IPv4"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  allocation_method   = "Static"
+  sku                 = "Standard"
+}
+
 # --- Department-Specific Network Security Groups (REQ-NCA-P3-07) ---
 
 resource "azurerm_network_security_group" "engineering_nsg" {
@@ -78,6 +101,18 @@ resource "azurerm_network_security_group" "engineering_nsg" {
     source_port_range          = "*"
     destination_port_range     = "22"
     source_address_prefix      = "VirtualNetwork"
+    destination_address_prefix = "*"
+  }
+
+  security_rule {
+    name                       = "Allow-Home-CIDR-SSH"
+    priority                   = 105
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "22"
+    source_address_prefixes    = var.allowed_ssh_cidrs
     destination_address_prefix = "*"
   }
 
@@ -125,7 +160,7 @@ resource "azurerm_network_security_group" "finance_nsg" {
   }
 }
 
-# --- Dynamic Per-Employee Private VMs (0 Public IPs Used) ---
+# --- Dynamic Per-Employee Private VMs (1 Shared Jump Public IP, 0 Extra PIPs) ---
 
 resource "azurerm_network_interface" "emp_nic" {
   for_each            = var.employees
@@ -137,6 +172,7 @@ resource "azurerm_network_interface" "emp_nic" {
     name                          = "internal"
     subnet_id                     = azurerm_subnet.workstations_subnet.id
     private_ip_address_allocation = "Dynamic"
+    public_ip_address_id          = each.key == var.jump_host_employee_key ? azurerm_public_ip.workstations_jump_pip[0].id : null
   }
 }
 
@@ -179,6 +215,10 @@ resource "azurerm_linux_virtual_machine" "emp_vm" {
     employee   = each.key
     department = each.value.department
   }
+}
+
+output "jump_host_public_ip" {
+  value = try(azurerm_public_ip.workstations_jump_pip[0].ip_address, "")
 }
 
 output "provisioned_vms" {
