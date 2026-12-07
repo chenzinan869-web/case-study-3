@@ -1,4 +1,4 @@
-name: Auto-Provision Employee Workstation
+﻿name: Auto-Provision Employee Workstation
 
 on:
   repository_dispatch:
@@ -11,7 +11,7 @@ on:
       email:
         description: "Employee email address"
         required: true
-        default: "I580749@fontysict.nl"
+        default: "i580749@fontysict.nl"
       department:
         description: "Department (Engineering or Finance)"
         required: true
@@ -25,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       EMP_USER: ${{ github.event.client_payload.username || inputs.username }}
-      EMP_EMAIL: ${{ github.event.client_payload.email || inputs.email || 'I580749@fontysict.nl' }}
+      EMP_EMAIL: ${{ github.event.client_payload.email || inputs.email || 'i580749@fontysict.nl' }}
       EMP_DEPT: ${{ github.event.client_payload.department || inputs.department }}
 
     steps:
@@ -82,24 +82,44 @@ jobs:
         run: |
           terraform init
           terraform apply -auto-approve
-          JUMP_IP=$(terraform output -raw jump_host_public_ip)
-          TARGET_IP=$(terraform output -json provisioned_vms | jq -r --arg u "$EMP_USER" '.[$u].private_ip')
+
+          JUMP_IP=$(terraform output -raw jump_host_public_ip 2>/dev/null || true)
+          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            JUMP_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+              --query "[?contains(virtualMachine.name, 'jump')].virtualMachine.network.publicIpAddresses[0].ipAddress | [0]" -o tsv)
+          fi
+
+          TARGET_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty' || true)
+          if [[ ! "$TARGET_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            TARGET_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+              --query "[?virtualMachine.name=='vm-emp-${EMP_USER}'].virtualMachine.network.privateIpAddresses[0] | [0]" -o tsv)
+          fi
+
+          echo "Resolved JUMP_IP='$JUMP_IP' TARGET_IP='$TARGET_IP'"
+          if [ -z "$JUMP_IP" ] || [ -z "$TARGET_IP" ]; then
+            echo "ERROR: Missing JUMP_IP or TARGET_IP. VMs currently in rg-innovatech-nca3:"
+            az vm list-ip-addresses -g rg-innovatech-nca3 -o table
+            exit 1
+          fi
+
           echo "jump_ip=$JUMP_IP" >> "$GITHUB_OUTPUT"
           echo "target_ip=$TARGET_IP" >> "$GITHUB_OUTPUT"
 
-      - name: Temporarily Allow GitHub Runner IP in NSG
+      - name: Temporarily Allow GitHub Runner IP in All Resource Group NSGs
         run: |
           RUNNER_IP=$(curl -4 -s https://api.ipify.org)
-          az network nsg rule create \
-            --resource-group rg-innovatech-nca3 \
-            --nsg-name nsg-workstation-engineering \
-            --name Allow-GitHub-Runner-SSH \
-            --priority 110 \
-            --source-address-prefixes "${RUNNER_IP}/32" \
-            --destination-port-ranges 22 \
-            --access Allow \
-            --protocol Tcp \
-            --direction Inbound
+          for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
+            az network nsg rule create \
+              --resource-group rg-innovatech-nca3 \
+              --nsg-name "$NSG" \
+              --name Allow-GitHub-Runner-SSH \
+              --priority 110 \
+              --source-address-prefixes "${RUNNER_IP}/32" \
+              --destination-port-ranges 22 \
+              --access Allow \
+              --protocol Tcp \
+              --direction Inbound >/dev/null
+          done
           sleep 10
 
       - name: Run Ansible Hardening & Graphical Desktop Playbook
@@ -142,13 +162,15 @@ jobs:
             -e "ssh_public_key='${EMPLOYEE_SSH_PUB_KEY}'" \
             -e "vm_user_password='${VM_USER_PASSWORD}'"
 
-      - name: Remove Temporary GitHub Runner NSG Rule
+      - name: Remove Temporary GitHub Runner NSG Rules
         if: always()
         run: |
-          az network nsg rule delete \
-            --resource-group rg-innovatech-nca3 \
-            --nsg-name nsg-workstation-engineering \
-            --name Allow-GitHub-Runner-SSH
+          for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
+            az network nsg rule delete \
+              --resource-group rg-innovatech-nca3 \
+              --nsg-name "$NSG" \
+              --name Allow-GitHub-Runner-SSH >/dev/null 2>&1 || true
+          done
 
       - name: Generate Dynamic Launcher & Onboarding Guide
         run: |
