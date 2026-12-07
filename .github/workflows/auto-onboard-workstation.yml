@@ -1,4 +1,4 @@
-﻿name: Auto-Provision Employee Workstation
+name: Auto-Provision Employee Workstation
 
 on:
   repository_dispatch:
@@ -6,29 +6,49 @@ on:
   workflow_dispatch:
     inputs:
       username:
-        description: "Employee Linux username to offboard (e.g., abdi, obida)"
+        description: "Employee Linux username (e.g., abdi, obida, eng02)"
         required: true
       email:
-        description: "Notification email address"
+        description: "Employee email address"
         required: true
-        default: "i580749@fontysict.nl"
+        default: "I580749@fontysict.nl"
+      department:
+        description: "Department (Engineering or Finance)"
+        required: true
 
 concurrency:
   group: workstation-terraform-state
   cancel-in-progress: false
 
 jobs:
-  offboard:
+  provision:
     runs-on: ubuntu-latest
     env:
       EMP_USER: ${{ github.event.client_payload.username || inputs.username }}
-      EMP_EMAIL: ${{ github.event.client_payload.email || inputs.email || 'i580749@fontysict.nl' }}
+      EMP_EMAIL: ${{ github.event.client_payload.email || inputs.email || 'I580749@fontysict.nl' }}
+      EMP_DEPT: ${{ github.event.client_payload.department || inputs.department }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           token: ${{ secrets.GH_PAT }}
+
+      - name: Update terraform/azure-workstations/employees.auto.tfvars.json
+        run: |
+          TFVARS="terraform/azure-workstations/employees.auto.tfvars.json"
+          [ -f "$TFVARS" ] || echo '{"employees":{}}' > "$TFVARS"
+
+          jq --arg u "$EMP_USER" --arg d "$EMP_DEPT" --arg k "${{ secrets.EMPLOYEE_SSH_PUB_KEY }}" \
+            '.employees[$u] = {"linux_username": $u, "department": $d, "ssh_public_key": $k}' \
+            "$TFVARS" > tmp.json && mv tmp.json "$TFVARS"
+
+      - name: Commit updated employees.auto.tfvars.json
+        run: |
+          git config user.name "innovatech-bot"
+          git config user.email "bot@innovatech.local"
+          git add terraform/azure-workstations/employees.auto.tfvars.json
+          git diff --cached --quiet || (git commit -m "Provision workstation for $EMP_USER ($EMP_DEPT)" && git push)
 
       - name: Azure Login
         uses: azure/login@v2
@@ -54,15 +74,16 @@ jobs:
         with:
           terraform_version: "1.9.8"
 
-      - name: Read Jump Host and Target VM IPs from Terraform State
-        id: tf_read
+      - name: Terraform Apply in azure-workstations
+        id: tf
         working-directory: terraform/azure-workstations
         env:
           TF_VAR_admin_ssh_public_key: ${{ secrets.ADMIN_SSH_PUB_KEY }}
         run: |
           terraform init
+          terraform apply -auto-approve
           JUMP_IP=$(terraform output -raw jump_host_public_ip)
-          TARGET_IP=$(terraform output -json provisioned_vms | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty')
+          TARGET_IP=$(terraform output -json provisioned_vms | jq -r --arg u "$EMP_USER" '.[$u].private_ip')
           echo "jump_ip=$JUMP_IP" >> "$GITHUB_OUTPUT"
           echo "target_ip=$TARGET_IP" >> "$GITHUB_OUTPUT"
 
@@ -72,8 +93,8 @@ jobs:
           az network nsg rule create \
             --resource-group rg-innovatech-nca3 \
             --nsg-name nsg-workstation-engineering \
-            --name Allow-GitHub-Runner-Offboard-SSH \
-            --priority 115 \
+            --name Allow-GitHub-Runner-SSH \
+            --priority 110 \
             --source-address-prefixes "${RUNNER_IP}/32" \
             --destination-port-ranges 22 \
             --access Allow \
@@ -81,24 +102,45 @@ jobs:
             --direction Inbound
           sleep 10
 
-      - name: Run Ansible Offboarding Playbook (offboard.yml)
+      - name: Run Ansible Hardening & Graphical Desktop Playbook
+        env:
+          VM_USER_PASSWORD: ${{ secrets.VM_USER_PASSWORD }}
+          EMPLOYEE_SSH_PUB_KEY: ${{ secrets.EMPLOYEE_SSH_PUB_KEY }}
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.ADMIN_SSH_PRIVATE_KEY }}" > ~/.ssh/innovatech_admin
           chmod 600 ~/.ssh/innovatech_admin
 
-          {
-            echo "[jump_host]"
-            echo "jump-host ansible_host=${{ steps.tf_read.outputs.jump_ip }} ansible_user=azureadmin ansible_ssh_private_key_file=~/.ssh/innovatech_admin ansible_ssh_common_args='-o StrictHostKeyChecking=no'"
-            if [ -n "${{ steps.tf_read.outputs.target_ip }}" ]; then
-              echo ""
-              echo "[workstations]"
-              echo "vm-emp-${EMP_USER} ansible_host=${{ steps.tf_read.outputs.target_ip }} ansible_user=azureadmin ansible_ssh_private_key_file=~/.ssh/innovatech_admin ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyCommand=\"ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin -W %h:%p azureadmin@${{ steps.tf_read.outputs.jump_ip }}\"'"
-            fi
-          } > ansible/inventory/offboard_hosts.ini
+          ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin azureadmin@${{ steps.tf.outputs.jump_ip }} \
+            "sudo sed -i 's/^#*AllowTcpForwarding.*/AllowTcpForwarding yes/' /etc/ssh/sshd_config && \
+             (sudo systemctl reload ssh || sudo systemctl reload sshd); \
+             sudo id -u ${EMP_USER} >/dev/null 2>&1 || sudo useradd -m -s /usr/sbin/nologin ${EMP_USER}; \
+             sudo mkdir -p /home/${EMP_USER}/.ssh && \
+             echo '${EMPLOYEE_SSH_PUB_KEY}' | sudo tee /home/${EMP_USER}/.ssh/authorized_keys >/dev/null && \
+             sudo chmod 700 /home/${EMP_USER}/.ssh && \
+             sudo chmod 600 /home/${EMP_USER}/.ssh/authorized_keys && \
+             sudo chown -R ${EMP_USER}:${EMP_USER} /home/${EMP_USER}"
 
-          ansible-playbook -i ansible/inventory/offboard_hosts.ini ansible/playbooks/offboard.yml \
-            -e "target_user=${EMP_USER}"
+          DEPT_LOWER=$(echo "$EMP_DEPT" | tr '[:upper:]' '[:lower:]')
+          printf '%s\n' \
+            "[${DEPT_LOWER}_vms]" \
+            "vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} target_user=${EMP_USER} emp_username=${EMP_USER}" \
+            "" \
+            "[workstations:children]" \
+            "${DEPT_LOWER}_vms" \
+            "" \
+            "[workstations:vars]" \
+            "ansible_user=azureadmin" \
+            "ansible_ssh_private_key_file=~/.ssh/innovatech_admin" \
+            "ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyCommand=\"ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin -W %h:%p azureadmin@${{ steps.tf.outputs.jump_ip }}\"'" \
+            > ansible/inventory/dynamic_hosts.ini
+
+          ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/provision_azure.yml \
+            -e "target_user=${EMP_USER}" \
+            -e "department=${EMP_DEPT}" \
+            -e "employee_ssh_pub_key='${EMPLOYEE_SSH_PUB_KEY}'" \
+            -e "ssh_public_key='${EMPLOYEE_SSH_PUB_KEY}'" \
+            -e "vm_user_password='${VM_USER_PASSWORD}'"
 
       - name: Remove Temporary GitHub Runner NSG Rule
         if: always()
@@ -106,32 +148,43 @@ jobs:
           az network nsg rule delete \
             --resource-group rg-innovatech-nca3 \
             --nsg-name nsg-workstation-engineering \
-            --name Allow-GitHub-Runner-Offboard-SSH
+            --name Allow-GitHub-Runner-SSH
 
-      - name: Remove Employee from employees.auto.tfvars.json
+      - name: Generate Dynamic Launcher & Onboarding Guide
         run: |
-          TFVARS="terraform/azure-workstations/employees.auto.tfvars.json"
-          if [ -f "$TFVARS" ]; then
-            jq --arg u "$EMP_USER" 'del(.employees[$u])' "$TFVARS" > tmp.json && mv tmp.json "$TFVARS"
-          else
-            echo '{"employees":{}}' > "$TFVARS"
-          fi
+          printf '%s\r\n' \
+            "@echo off" \
+            "start /min \"\" ssh -o StrictHostKeyChecking=accept-new -i \"%USERPROFILE%\\.ssh\\innovatech_emp\" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${EMP_USER}@${{ steps.tf.outputs.jump_ip }}" \
+            "timeout /t 3 /nobreak >nul" \
+            "mstsc /v:localhost:3390" \
+            > "Start-Innovatech-${EMP_USER}.bat"
 
-      - name: Commit Updated employees.auto.tfvars.json
-        run: |
-          git config user.name "innovatech-bot"
-          git config user.email "bot@innovatech.local"
-          git add terraform/azure-workstations/employees.auto.tfvars.json
-          git diff --cached --quiet || (git commit -m "Offboard workstation for $EMP_USER" && git push)
+          printf '%s\r\n' \
+            "============================================================" \
+            "Innovatech Solutions - Workstation Access Details" \
+            "============================================================" \
+            "Username          : ${EMP_USER}" \
+            "Department        : ${EMP_DEPT}" \
+            "Workstation VM    : vm-emp-${EMP_USER} (${{ steps.tf.outputs.target_ip }})" \
+            "Jump Host IP      : ${{ steps.tf.outputs.jump_ip }}" \
+            "Temporary Password: ${{ secrets.VM_USER_PASSWORD }}" \
+            "" \
+            "How to Connect:" \
+            "1. Place your innovatech_emp private key in C:\\Users\\<YourWindowsUser>\\.ssh\\innovatech_emp" \
+            "2. Double-click Start-Innovatech-${EMP_USER}.bat on your Desktop." \
+            "3. Sign in on the XRDP prompt (Session: Xorg) with the username and password above." \
+            "============================================================" \
+            > "Onboarding-${EMP_USER}.txt"
 
-      - name: Destroy Employee Azure VM via Terraform Apply
-        working-directory: terraform/azure-workstations
-        env:
-          TF_VAR_admin_ssh_public_key: ${{ secrets.ADMIN_SSH_PUB_KEY }}
-        run: |
-          terraform apply -auto-approve
+      - name: Upload Onboarding Bundle Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: onboarding-${{ env.EMP_USER }}-${{ env.EMP_DEPT }}
+          path: |
+            Start-Innovatech-${{ env.EMP_USER }}.bat
+            Onboarding-${{ env.EMP_USER }}.txt
 
-      - name: Email Offboarding Confirmation to Employee
+      - name: Email Onboarding Bundle to Employee
         uses: dawidd6/action-send-mail@v3
         with:
           server_address: smtp.gmail.com
@@ -140,10 +193,10 @@ jobs:
           require_tls: true
           username: ${{ secrets.SMTP_USERNAME }}
           password: ${{ secrets.SMTP_PASSWORD }}
-          subject: "Innovatech Solutions - Workstation Offboarded (${{ env.EMP_USER }})"
+          subject: "Innovatech Solutions - Your Workstation Access (${{ env.EMP_USER }})"
           to: ${{ env.EMP_EMAIL }}
           from: "Innovatech IT Provisioning <${{ secrets.SMTP_USERNAME }}>"
-          body: |
-            Offboarding completed for employee: ${{ env.EMP_USER }}
-            - SSH keys and jump-host tunnel access revoked via Ansible (offboard.yml)
-            - Azure workstation VM (vm-emp-${{ env.EMP_USER }}) destroyed via Terraform 
+          body: file://Onboarding-${{ env.EMP_USER }}.txt
+          attachments: |
+            Start-Innovatech-${{ env.EMP_USER }}.bat
+            Onboarding-${{ env.EMP_USER }}.txt
