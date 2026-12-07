@@ -54,19 +54,29 @@ jobs:
         with:
           terraform_version: "1.9.8"
 
-      - name: Read Jump Host and Target VM IPs from Terraform State
+      - name: Read Jump Host and Target VM IPs (Terraform or Azure CLI Fallback)
         id: tf_read
         working-directory: terraform/azure-workstations
         env:
           TF_VAR_admin_ssh_public_key: ${{ secrets.ADMIN_SSH_PUB_KEY }}
         run: |
           terraform init
-          JUMP_IP=$(terraform output -raw jump_host_public_ip)
-          TARGET_IP=$(terraform output -json provisioned_vms | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty')
+          JUMP_IP=$(terraform output -raw jump_host_public_ip 2>/dev/null || true)
+          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            JUMP_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+              --query "[?contains(virtualMachine.name, 'jump')].virtualMachine.network.publicIpAddresses[0].ipAddress | [0]" -o tsv)
+          fi
+          TARGET_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty' || true)
+          if [[ ! "$TARGET_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            TARGET_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+              --query "[?virtualMachine.name=='vm-emp-${EMP_USER}'].virtualMachine.network.privateIpAddresses[0] | [0]" -o tsv)
+          fi
+          echo "Resolved JUMP_IP='$JUMP_IP' TARGET_IP='$TARGET_IP'"
           echo "jump_ip=$JUMP_IP" >> "$GITHUB_OUTPUT"
           echo "target_ip=$TARGET_IP" >> "$GITHUB_OUTPUT"
 
       - name: Temporarily Allow GitHub Runner IP in All Resource Group NSGs
+        if: steps.tf_read.outputs.jump_ip != ''
         run: |
           RUNNER_IP=$(curl -4 -s https://api.ipify.org)
           for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
@@ -84,6 +94,7 @@ jobs:
           sleep 10
 
       - name: Run Ansible Offboarding Playbook (offboard.yml)
+        if: steps.tf_read.outputs.jump_ip != ''
         continue-on-error: true
         run: |
           mkdir -p ~/.ssh
