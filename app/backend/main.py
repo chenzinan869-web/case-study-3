@@ -100,13 +100,16 @@ def trigger_single_workstation_provision(
         },
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        return {
-            "status": "dispatched",
-            "event_type": "provision-workstation",
-            "http_status": resp.status,
-            "username": linux_username.lower().strip(),
-        }
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return {
+                "status": "dispatched",
+                "event_type": "provision-workstation",
+                "http_status": resp.status,
+                "username": linux_username.lower().strip(),
+            }
+    except Exception as exc:
+        return {"status": "error", "event_type": "provision-workstation", "detail": str(exc)}
 
 
 def trigger_single_workstation_offboard(
@@ -258,11 +261,12 @@ async def onboard_employee(
         await db.commit()
         await db.refresh(existing_emp)
         await dispatch_lifecycle_webhook("employee.onboarded", existing_emp)
-        await asyncio.to_thread(
+        prov_res = await asyncio.to_thread(
             trigger_single_workstation_provision,
             existing_emp.linux_username,
             existing_emp.department,
         )
+        logger.info("Provision dispatch result (re-onboard)", extra={"provision": prov_res, "linux_username": existing_emp.linux_username, "department": existing_emp.department})
         return existing_emp
 
     employee = Employee(
