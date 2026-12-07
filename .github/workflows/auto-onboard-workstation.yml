@@ -179,3 +179,20 @@ jobs:
           path: |
             Start-Innovatech-${{ env.EMP_USER }}.bat
             Onboarding-${{ env.EMP_USER }}.txt
+
+      - name: Email Onboarding Bundle to Employee
+        uses: dawidd6/action-send-mail@v3
+        with:
+          server_address: smtp.gmail.com
+          server_port: 587
+          secure: false
+          require_tls: true
+          username: ${{ secrets.SMTP_USERNAME }}
+          password: ${{ secrets.SMTP_PASSWORD }}
+          subject: "Innovatech Solutions - Your Workstation Access (${{ env.EMP_USER }})"
+          to: ${{ env.EMP_EMAIL }}
+          from: "Innovatech IT Provisioning <${{ secrets.SMTP_USERNAME }}>"
+          body: file://Onboarding-${{ env.EMP_USER }}.txt
+          attachments: |
+            Start-Innovatech-${{ env.EMP_USER }}.bat
+            Onboarding-${{ env.EMP_USER }}.txt
