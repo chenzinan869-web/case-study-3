@@ -229,5 +229,7 @@ jobs:
             2. Open PowerShell and run the SSH tunnel:
                ssh -i "$env:APPDATA\.ssh\innovatech_emp" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${{ env.EMP_USER }}@${{ steps.tf.outputs.jump_ip }}
 
-            3. Open Remote Desktop Connection (mstsc) and connect to:
+            3. press Windows Key + R, type "mstsc" and press Enter to open Remote Desktop Connection.
                localhost:3390
+
+            4. Log in with your username and temporary password.

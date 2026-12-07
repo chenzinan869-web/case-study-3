@@ -76,8 +76,12 @@ resource "azurerm_subnet" "workstations_subnet" {
 
 # --- Single Static Public IP for SSH Jump Entry ---
 
+locals {
+  effective_jump_key = contains(keys(var.employees), var.jump_host_employee_key) ? var.jump_host_employee_key : try(sort(keys(var.employees))[0], "")
+}
+
 resource "azurerm_public_ip" "workstations_jump_pip" {
-  count               = contains(keys(var.employees), var.jump_host_employee_key) ? 1 : 0
+  count               = length(var.employees) > 0 ? 1 : 0
   name                = "vnet-innovatech-workstations-IPv4"
   location            = var.location
   resource_group_name = var.resource_group_name
@@ -172,7 +176,7 @@ resource "azurerm_network_interface" "emp_nic" {
     name                          = "internal"
     subnet_id                     = azurerm_subnet.workstations_subnet.id
     private_ip_address_allocation = "Dynamic"
-    public_ip_address_id          = each.key == var.jump_host_employee_key ? azurerm_public_ip.workstations_jump_pip[0].id : null
+    public_ip_address_id          = each.key == local.effective_jump_key ? azurerm_public_ip.workstations_jump_pip[0].id : null
   }
 }
 
