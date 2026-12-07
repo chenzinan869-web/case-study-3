@@ -1,4 +1,4 @@
-name: Auto-Provision Employee Workstation
+﻿name: Auto-Provision Employee Workstation
 
 on:
   repository_dispatch:
@@ -11,16 +11,21 @@ on:
       email:
         description: "Employee email address"
         required: true
+        default: "i580749@fontysict.nl"
       department:
         description: "Department (Engineering or Finance)"
         required: true
+
+concurrency:
+  group: workstation-terraform-state
+  cancel-in-progress: false
 
 jobs:
   provision:
     runs-on: ubuntu-latest
     env:
       EMP_USER: ${{ github.event.client_payload.username || inputs.username }}
-      EMP_EMAIL: ${{ github.event.client_payload.email || inputs.email }}
+      EMP_EMAIL: ${{ github.event.client_payload.email || inputs.email || 'i580749@fontysict.nl' }}
       EMP_DEPT: ${{ github.event.client_payload.department || inputs.department }}
 
     steps:
@@ -28,7 +33,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           token: ${{ secrets.GH_PAT }}
-          
+
       - name: Update terraform/azure-workstations/employees.auto.tfvars.json
         run: |
           TFVARS="terraform/azure-workstations/employees.auto.tfvars.json"
@@ -50,6 +55,25 @@ jobs:
         with:
           creds: ${{ secrets.AZURE_CREDENTIALS }}
 
+      - name: Export ARM Environment Variables for Terraform
+        env:
+          AZURE_CREDS: ${{ secrets.AZURE_CREDENTIALS }}
+        run: |
+          CLIENT_ID=$(echo "$AZURE_CREDS" | jq -r '.clientId')
+          CLIENT_SECRET=$(echo "$AZURE_CREDS" | jq -r '.clientSecret')
+          SUBSCRIPTION_ID=$(echo "$AZURE_CREDS" | jq -r '.subscriptionId')
+          TENANT_ID=$(echo "$AZURE_CREDS" | jq -r '.tenantId')
+          echo "::add-mask::$CLIENT_SECRET"
+          echo "ARM_CLIENT_ID=$CLIENT_ID" >> "$GITHUB_ENV"
+          echo "ARM_CLIENT_SECRET=$CLIENT_SECRET" >> "$GITHUB_ENV"
+          echo "ARM_SUBSCRIPTION_ID=$SUBSCRIPTION_ID" >> "$GITHUB_ENV"
+          echo "ARM_TENANT_ID=$TENANT_ID" >> "$GITHUB_ENV"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
       - name: Terraform Apply in azure-workstations
         id: tf
         working-directory: terraform/azure-workstations
@@ -58,10 +82,69 @@ jobs:
         run: |
           terraform init
           terraform apply -auto-approve
-          JUMP_IP=$(terraform output -raw jump_host_public_ip)
-          TARGET_IP=$(terraform output -json provisioned_vms | jq -r --arg u "$EMP_USER" '.[$u].private_ip')
+
+          JUMP_IP=$(terraform output -raw jump_host_public_ip 2>/dev/null || true)
+          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            JUMP_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+              --query "[?contains(virtualMachine.name, 'jump')].virtualMachine.network.publicIpAddresses[0].ipAddress | [0]" -o tsv)
+          fi
+          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            JUMP_IP=$(az network public-ip list -g rg-innovatech-nca3 \
+              --query "[?ipAddress!=null].ipAddress | [0]" -o tsv)
+          fi
+
+          TARGET_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty' || true)
+          if [[ ! "$TARGET_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            TARGET_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+              --query "[?virtualMachine.name=='vm-emp-${EMP_USER}'].virtualMachine.network.privateIpAddresses[0] | [0]" -o tsv)
+          fi
+
+          echo "Resolved JUMP_IP='$JUMP_IP' TARGET_IP='$TARGET_IP'"
+          if [ -z "$JUMP_IP" ] || [ -z "$TARGET_IP" ]; then
+            echo "ERROR: Could not resolve JUMP_IP or TARGET_IP."
+            exit 1
+          fi
+
           echo "jump_ip=$JUMP_IP" >> "$GITHUB_OUTPUT"
           echo "target_ip=$TARGET_IP" >> "$GITHUB_OUTPUT"
+
+      - name: Temporarily Allow GitHub Runner IP in NSGs and Jump Host UFW
+        id: net_open
+        run: |
+          RUNNER_IP=$(curl -4 -s https://api.ipify.org)
+          echo "runner_ip=$RUNNER_IP" >> "$GITHUB_OUTPUT"
+          for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
+            az network nsg rule delete -g rg-innovatech-nca3 --nsg-name "$NSG" --name Allow-GitHub-Runner-SSH >/dev/null 2>&1 || true
+            PRIO=100
+            while az network nsg rule list -g rg-innovatech-nca3 --nsg-name "$NSG" --query "[?direction=='Inbound' && priority==\`${PRIO}\`]" -o tsv | grep -q .; do
+              PRIO=$((PRIO + 1))
+            done
+            az network nsg rule create \
+              --resource-group rg-innovatech-nca3 \
+              --nsg-name "$NSG" \
+              --name Allow-GitHub-Runner-SSH \
+              --priority "$PRIO" \
+              --source-address-prefixes "${RUNNER_IP}/32" \
+              --destination-port-ranges 22 \
+              --access Allow \
+              --protocol Tcp \
+              --direction Inbound -o none
+          done
+
+          JUMP_IP="${{ steps.tf.outputs.jump_ip }}"
+          JUMP_VM=$(az vm list-ip-addresses -g rg-innovatech-nca3 --query "[?virtualMachine.network.publicIpAddresses[0].ipAddress=='${JUMP_IP}'].virtualMachine.name | [0]" -o tsv)
+          echo "jump_vm=$JUMP_VM" >> "$GITHUB_OUTPUT"
+          if [ -n "$JUMP_VM" ]; then
+            az vm run-command invoke -g rg-innovatech-nca3 -n "$JUMP_VM" --command-id RunShellScript \
+              --scripts "ufw allow from ${RUNNER_IP} to any port 22 proto tcp comment 'temp-gha-runner'" -o none
+          fi
+
+          for i in $(seq 1 12); do
+            if timeout 5 bash -c "</dev/tcp/${JUMP_IP}/22" 2>/dev/null; then
+              break
+            fi
+            sleep 5
+          done
 
       - name: Run Ansible Hardening & Graphical Desktop Playbook
         env:
@@ -72,9 +155,10 @@ jobs:
           echo "${{ secrets.ADMIN_SSH_PRIVATE_KEY }}" > ~/.ssh/innovatech_admin
           chmod 600 ~/.ssh/innovatech_admin
 
-          # Ensure the new user can authenticate through the jump host (abdi VM)
           ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin azureadmin@${{ steps.tf.outputs.jump_ip }} \
-            "sudo id -u ${EMP_USER} >/dev/null 2>&1 || sudo useradd -m -s /usr/sbin/nologin ${EMP_USER}; \
+            "sudo sed -i 's/^#*AllowTcpForwarding.*/AllowTcpForwarding yes/' /etc/ssh/sshd_config && \
+             (sudo systemctl reload ssh || sudo systemctl reload sshd); \
+             sudo id -u ${EMP_USER} >/dev/null 2>&1 || sudo useradd -m -s /usr/sbin/nologin ${EMP_USER}; \
              sudo mkdir -p /home/${EMP_USER}/.ssh && \
              echo '${EMPLOYEE_SSH_PUB_KEY}' | sudo tee /home/${EMP_USER}/.ssh/authorized_keys >/dev/null && \
              sudo chmod 700 /home/${EMP_USER}/.ssh && \
@@ -82,50 +166,68 @@ jobs:
              sudo chown -R ${EMP_USER}:${EMP_USER} /home/${EMP_USER}"
 
           DEPT_LOWER=$(echo "$EMP_DEPT" | tr '[:upper:]' '[:lower:]')
-          cat <<EOF > ansible/inventory/dynamic_hosts.ini
-          [${DEPT_LOWER}_vms]
-          vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} emp_username=${EMP_USER}
+          printf '%s\n' \
+            "[${DEPT_LOWER}_vms]" \
+            "vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} target_user=${EMP_USER} emp_username=${EMP_USER}" \
+            "" \
+            "[workstations:children]" \
+            "${DEPT_LOWER}_vms" \
+            "" \
+            "[workstations:vars]" \
+            "ansible_user=azureadmin" \
+            "ansible_ssh_private_key_file=~/.ssh/innovatech_admin" \
+            "ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyCommand=\"ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin -W %h:%p azureadmin@${{ steps.tf.outputs.jump_ip }}\"'" \
+            > ansible/inventory/dynamic_hosts.ini
 
-          [workstations:children]
-          ${DEPT_LOWER}_vms
+          ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/provision_azure.yml \
+            -e "target_user=${EMP_USER}" \
+            -e "department=${EMP_DEPT}" \
+            -e "employee_ssh_pub_key='${EMPLOYEE_SSH_PUB_KEY}'" \
+            -e "ssh_public_key='${EMPLOYEE_SSH_PUB_KEY}'" \
+            -e "vm_user_password='${VM_USER_PASSWORD}'"
 
-          [workstations:vars]
-          ansible_user=azureadmin
-          ansible_ssh_private_key_file=~/.ssh/innovatech_admin
-          ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyJump=azureadmin@${{ steps.tf.outputs.jump_ip }}'
-          EOF
-
-          ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/workstations.yml
-
-      - name: Generate Personalized Windows Launcher
+      - name: Remove Temporary GitHub Runner NSG and UFW Rules
+        if: always()
         run: |
-          cat <<EOF > Start-Innovatech-${EMP_USER}.bat
-          @echo off
-          start /min "" ssh -o StrictHostKeyChecking=accept-new -i "%USERPROFILE%\.ssh\innovatech_emp" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${EMP_USER}@${{ steps.tf.outputs.jump_ip }}
-          timeout /t 3 /nobreak >nul
-          mstsc /v:localhost:3390
-          EOF
+          RUNNER_IP="${{ steps.net_open.outputs.runner_ip }}"
+          JUMP_VM="${{ steps.net_open.outputs.jump_vm }}"
+          if [ -n "$JUMP_VM" ] && [ -n "$RUNNER_IP" ]; then
+            az vm run-command invoke -g rg-innovatech-nca3 -n "$JUMP_VM" --command-id RunShellScript \
+              --scripts "ufw delete allow from ${RUNNER_IP} to any port 22 proto tcp" >/dev/null 2>&1 || true
+          fi
+          for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
+            az network nsg rule delete \
+              --resource-group rg-innovatech-nca3 \
+              --nsg-name "$NSG" \
+              --name Allow-GitHub-Runner-SSH >/dev/null 2>&1 || true
+          done
 
-      - name: Email Launcher to Employee
+      - name: Email Workstation Connection Details
         uses: dawidd6/action-send-mail@v3
         with:
-          server_address: ${{ secrets.SMTP_HOST }}
+          server_address: smtp.gmail.com
           server_port: 587
-          username: ${{ secrets.SMTP_USER }}
+          secure: false
+          username: ${{ secrets.SMTP_USERNAME }}
           password: ${{ secrets.SMTP_PASSWORD }}
-          subject: "Your Innovatech Workstation Access & Desktop Launcher"
+          subject: "Innovatech Solutions - Your Workstation Access (${{ env.EMP_USER }})"
           to: ${{ env.EMP_EMAIL }}
-          from: "Innovatech HR & IT <${{ secrets.SMTP_USER }}>"
-          attachments: Start-Innovatech-${{ env.EMP_USER }}.bat
+          from: "Innovatech IT Provisioning <${{ secrets.SMTP_USERNAME }}>"
           body: |
             Hi ${{ env.EMP_USER }},
 
-            Your ${{ env.EMP_DEPT }} workstation (${{ steps.tf.outputs.target_ip }}) is ready.
+            Your ${{ env.EMP_DEPT }} workstation (vm-emp-${{ env.EMP_USER }} - ${{ steps.tf.outputs.target_ip }}) is ready.
 
-            Username: ${{ env.EMP_USER }}
+            Username          : ${{ env.EMP_USER }}
             Temporary Password: ${{ secrets.VM_USER_PASSWORD }}
+            Jump Host IP      : ${{ steps.tf.outputs.jump_ip }}
 
             How to Connect:
-            1. Place your innovatech_emp private key in C:\Users\${{ env.EMP_USER }}\.ssh\innovatech_emp
-            2. Save the attached Start-Innovatech-${{ env.EMP_USER }}.bat file to your Desktop and double-click it.
-            3. Sign in on the Remote Desktop prompt with your username and password above.
+            1. Ensure your innovatech_emp private key is placed in:
+               %APPDATA%\.ssh\innovatech_emp
+
+            2. Open PowerShell and run the SSH tunnel:
+               ssh -i "$env:APPDATA\.ssh\innovatech_emp" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${{ env.EMP_USER }}@${{ steps.tf.outputs.jump_ip }}
+
+            3. Open Remote Desktop Connection (mstsc) and connect to:
+               localhost:3390
