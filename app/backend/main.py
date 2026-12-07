@@ -109,6 +109,49 @@ def trigger_single_workstation_provision(
         }
 
 
+def trigger_single_workstation_offboard(
+    linux_username: str, recipient_email: str = "i580749@fontysict.nl"
+) -> dict:
+    """
+    Dispatches 'offboard-workstation' to GitHub Actions (auto-offboard-workstation.yml)
+    to revoke SSH access via Ansible and destroy the Azure VM via Terraform.
+    """
+    gh_pat = os.getenv("GH_PAT", "")
+    repo = os.getenv("GITHUB_REPO", "chenzinan869-web/case-study-3")
+    if not gh_pat:
+        return {"status": "skipped", "reason": "GH_PAT not configured"}
+
+    if not linux_username or not linux_username.strip():
+        return {"status": "skipped", "reason": "No linux_username provided"}
+
+    payload = json.dumps({
+        "event_type": "offboard-workstation",
+        "client_payload": {
+            "username": linux_username.lower().strip(),
+            "email": recipient_email,
+        },
+    }).encode("utf-8")
+
+    req = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/dispatches",
+        data=payload,
+        headers={
+            "Authorization": f"Bearer {gh_pat}",
+            "Accept": "application/vnd.github+json",
+            "Content-Type": "application/json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return {
+            "status": "dispatched",
+            "event_type": "offboard-workstation",
+            "http_status": resp.status,
+            "username": linux_username.lower().strip(),
+        }
+
+
 async def sync_active_workstations(db: AsyncSession) -> dict:
     result = await db.execute(select(Employee).where(Employee.is_active.is_(True)))
     active_rows = result.scalars().all()
@@ -277,7 +320,7 @@ async def update_employee(
 
     if was_active and not employee.is_active:
         await dispatch_lifecycle_webhook("employee.offboarded", employee)
-        await sync_active_workstations(db)
+        await asyncio.to_thread(trigger_single_workstation_offboard, employee.linux_username)
     elif not was_active and employee.is_active:
         await dispatch_lifecycle_webhook("employee.onboarded", employee)
         await asyncio.to_thread(
@@ -306,7 +349,7 @@ async def offboard_employee(
     await db.refresh(employee)
 
     webhook_res = await dispatch_lifecycle_webhook("employee.offboarded", employee)
-    sync_res = await sync_active_workstations(db)
+    sync_res = await asyncio.to_thread(trigger_single_workstation_offboard, employee.linux_username)
     logger.info(
         "Employee offboarded and SSH key revoked",
         extra={
