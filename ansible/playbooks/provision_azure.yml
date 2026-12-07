@@ -1,4 +1,4 @@
----
+﻿---
 - name: Harden Base OS & Configure Department Workstation (CIS Level 1)
   hosts: all
   become: true
@@ -11,7 +11,7 @@
     DEBIAN_FRONTEND: noninteractive
 
   tasks:
-    - name: Create and persist 1GB swapfile for Standard_B1s memory stability
+    - name: Create and persist 1GB swapfile for memory stability
       shell: |
         if [ ! -f /swapfile ]; then
           fallocate -l 1G /swapfile
@@ -132,7 +132,7 @@
     - name: Set desktop login password for employee Ubuntu session
       user:
         name: "{{ target_user }}"
-        password: "{{ 'Innovatech2026!' | password_hash('sha512') }}"
+        password: "{{ vm_user_password | default('Innovatech2026!') | password_hash('sha512') }}"
         update_password: always
 
     - name: Install lightweight Ubuntu XFCE desktop and XRDP
@@ -143,15 +143,41 @@
           - xfce4
           - xfce4-terminal
           - xrdp
+          - xorgxrdp
         state: present
 
-    - name: Configure XFCE as default Ubuntu desktop session
+    - name: Add xrdp user to ssl-cert group for TLS certificate access
+      user:
+        name: xrdp
+        groups: ssl-cert
+        append: true
+      notify: Restart xrdp
+
+    - name: Configure .xsession for XFCE in user home and /etc/skel
       copy:
-        dest: "/home/{{ target_user }}/.xsession"
+        dest: "{{ item }}"
+        content: "xfce4-session\n"
+        mode: "0644"
+      loop:
+        - "/home/{{ target_user }}/.xsession"
+        - "/etc/skel/.xsession"
+
+    - name: Set ownership on employee .xsession
+      file:
+        path: "/home/{{ target_user }}/.xsession"
         owner: "{{ target_user }}"
         group: "{{ target_user }}"
         mode: "0644"
-        content: "xfce4-session\n"
+
+    - name: Unset D-Bus variables in /etc/xrdp/startwm.sh for XFCE
+      blockinfile:
+        path: /etc/xrdp/startwm.sh
+        insertbefore: '^test -x /etc/X11/Xsession'
+        marker: "# {mark} ANSIBLE MANAGED XRDP XFCE FIX"
+        block: |
+          unset DBUS_SESSION_BUS_ADDRESS
+          unset XDG_RUNTIME_DIR
+      notify: Restart xrdp
 
     - name: Enable and start XRDP service
       service:
@@ -163,4 +189,9 @@
     - name: Restart SSH
       service:
         name: ssh
+        state: restarted
+
+    - name: Restart xrdp
+      service:
+        name: xrdp
         state: restarted
