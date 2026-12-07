@@ -2,7 +2,7 @@
 
 on:
   repository_dispatch:
-    types: [offboard-workstation, deprovision-workstation]
+    types: [provision-workstation]
   workflow_dispatch:
     inputs:
       username:
@@ -12,6 +12,10 @@ on:
         description: "Notification email address"
         required: true
         default: "i580749@fontysict.nl"
+
+concurrency:
+  group: workstation-terraform-state
+  cancel-in-progress: false
 
 jobs:
   offboard:
