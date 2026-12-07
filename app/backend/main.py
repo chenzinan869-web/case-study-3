@@ -290,11 +290,12 @@ async def onboard_employee(
     )
 
     await dispatch_lifecycle_webhook("employee.onboarded", employee)
-    await asyncio.to_thread(
+    prov_res = await asyncio.to_thread(
         trigger_single_workstation_provision,
         employee.linux_username,
         employee.department,
     )
+    logger.info("Provision dispatch result", extra={"provision": prov_res, "linux_username": employee.linux_username, "department": employee.department})
 
     return employee
 
