@@ -85,7 +85,7 @@ jobs:
 
       - name: Temporarily Allow GitHub Runner IP in NSG
         run: |
-          RUNNER_IP=$(curl -s https://api.ipify.org)
+          RUNNER_IP=$(curl -4 -s https://api.ipify.org)
           az network nsg rule create \
             --resource-group rg-innovatech-nca3 \
             --nsg-name nsg-workstation-engineering \
@@ -96,6 +96,7 @@ jobs:
             --access Allow \
             --protocol Tcp \
             --direction Inbound
+          sleep 10
 
       - name: Run Ansible Hardening & Graphical Desktop Playbook
         env:
