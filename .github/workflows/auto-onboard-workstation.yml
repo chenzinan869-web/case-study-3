@@ -119,7 +119,7 @@ jobs:
           DEPT_LOWER=$(echo "$EMP_DEPT" | tr '[:upper:]' '[:lower:]')
           printf '%s\n' \
             "[${DEPT_LOWER}_vms]" \
-            "vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} emp_username=${EMP_USER}" \
+            "vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} target_user=${EMP_USER} emp_username=${EMP_USER}" \
             "" \
             "[workstations:children]" \
             "${DEPT_LOWER}_vms" \
@@ -130,7 +130,11 @@ jobs:
             "ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyCommand=\"ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin -W %h:%p azureadmin@${{ steps.tf.outputs.jump_ip }}\"'" \
             > ansible/inventory/dynamic_hosts.ini
 
-          ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/provision_azure.yml
+          ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/provision_azure.yml \
+            -e "target_user=${EMP_USER}" \
+            -e "employee_ssh_pub_key='${EMPLOYEE_SSH_PUB_KEY}'" \
+            -e "ssh_public_key='${EMPLOYEE_SSH_PUB_KEY}'" \
+            -e "vm_user_password='${VM_USER_PASSWORD}'"
 
       - name: Remove Temporary GitHub Runner NSG Rule
         if: always()
