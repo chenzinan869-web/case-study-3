@@ -1,42 +1,33 @@
 ---
-- name: Revoke Employee Access & Deprovision Azure Workstation
-  hosts: all
+- name: Zero Trust Employee Offboarding & Immediate Access Revocation
+  hosts: "{{ target_host | default('all') }}"
   become: true
   vars:
-    emp_user: "{{ target_user | default(emp_username) }}"
+    target_linux_user: ""
+
+  pre_tasks:
+    - name: Validate target_linux_user is provided
+      ansible.builtin.assert:
+        that:
+          - target_linux_user | length > 0
+        fail_msg: "target_linux_user must be provided for offboarding"
 
   tasks:
-    - name: Verify employee Linux account exists on target host
-      ansible.builtin.getent:
-        database: passwd
-        key: "{{ emp_user }}"
-      register: emp_passwd
+    - name: Terminate active SSH/user processes for offboarded employee
+      ansible.builtin.command: "pkill -KILL -u {{ target_linux_user }}"
+      register: pkill_res
       failed_when: false
+      changed_when: pkill_res.rc == 0
 
-    - name: Terminate all active processes and SSH/XRDP sessions for employee
-      ansible.builtin.command: "pkill -9 -u {{ emp_user }}"
-      when: emp_passwd.ansible_facts.getent_passwd is defined
-      failed_when: false
-      changed_when: true
+    - name: Purge authorized_keys file immediately
+      ansible.builtin.file:
+        path: "/home/{{ target_linux_user }}/.ssh/authorized_keys"
+        state: absent
 
-    - name: Immediately lock employee password and expire account
+    - name: Lock user account and set nologin shell
       ansible.builtin.user:
-        name: "{{ emp_user }}"
+        name: "{{ target_linux_user }}"
+        shell: /usr/sbin/nologin
         password_lock: true
         expires: 1
-        shell: /usr/sbin/nologin
-      when: emp_passwd.ansible_facts.getent_passwd is defined
-
-    - name: Remove employee SSH authorized_keys and .ssh directory
-      ansible.builtin.file:
-        path: "/home/{{ emp_user }}/.ssh"
-        state: absent
-      when: emp_passwd.ansible_facts.getent_passwd is defined
-
-    - name: Remove employee Linux user and home directory
-      ansible.builtin.user:
-        name: "{{ emp_user }}"
-        state: absent
-        remove: true
-        force: true
-      when: emp_passwd.ansible_facts.getent_passwd is defined
+        state: present
