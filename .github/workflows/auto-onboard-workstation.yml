@@ -1,4 +1,4 @@
-name: Auto-Offboard Employee Workstation
+﻿name: Auto-Provision Employee Workstation
 
 on:
   repository_dispatch:
