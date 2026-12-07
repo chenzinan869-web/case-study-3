@@ -54,6 +54,13 @@
         proto: tcp
         src: 10.20.0.0/16
 
+    - name: Allow internal VNet XRDP over SSH jump-host tunnel
+      ufw:
+        rule: allow
+        port: "3389"
+        proto: tcp
+        src: 10.20.0.0/16
+
     - name: Enable UFW with default deny policy
       ufw:
         state: enabled
