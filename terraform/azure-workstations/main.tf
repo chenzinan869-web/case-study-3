@@ -40,7 +40,7 @@ variable "admin_ssh_public_key" {
 variable "allowed_ssh_cidrs" {
   type        = list(string)
   description = "Trusted public IPv4 CIDR ranges allowed to reach the SSH jump host"
-  default     = ["84.28.64.0/20"]
+  default     = ["84.28.64.0/20", "145.93.0.0/16"]
 }
 
 variable "jump_host_employee_key" {
