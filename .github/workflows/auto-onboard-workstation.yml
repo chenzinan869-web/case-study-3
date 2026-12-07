@@ -133,6 +133,7 @@ jobs:
 
           ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/provision_azure.yml \
             -e "target_user=${EMP_USER}" \
+            -e "department=${EMP_DEPT}" \
             -e "employee_ssh_pub_key='${EMPLOYEE_SSH_PUB_KEY}'" \
             -e "ssh_public_key='${EMPLOYEE_SSH_PUB_KEY}'" \
             -e "vm_user_password='${VM_USER_PASSWORD}'"
