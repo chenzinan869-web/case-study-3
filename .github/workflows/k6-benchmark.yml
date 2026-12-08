@@ -41,7 +41,7 @@ jobs:
 
           docker service create --name hr-backend --network hr-net --replicas 3 -p 8081:${APP_PORT} \
             -e DATABASE_URL=postgresql+asyncpg://hradmin:benchpass@postgres:5432/hrdb \
-            -e ENTRA_TENANT_ID=benchmark-tenant -e ENTRA_CLIENT_ID=benchmark-client \
+            -e AZURE_TENANT_ID=benchmark-tenant -e AZURE_CLIENT_ID=benchmark-client \
             hr-backend:bench
 
           READY=0
@@ -76,11 +76,11 @@ jobs:
           kubectl create deployment hr-backend --image=hr-backend:bench --replicas=3
           kubectl set env deployment/hr-backend \
             DATABASE_URL=postgresql+asyncpg://hradmin:benchpass@postgres:5432/hrdb \
-            ENTRA_TENANT_ID=benchmark-tenant ENTRA_CLIENT_ID=benchmark-client
+            AZURE_TENANT_ID=benchmark-tenant AZURE_CLIENT_ID=benchmark-client
           kubectl expose deployment hr-backend --type=NodePort --port=${APP_PORT}
           kubectl rollout status deployment/hr-backend --timeout=90s
 
-          kubectl port-forward svc/hr-backend 8082:${APP_PORT} &
+          kubectl port-forward svc/hr-backend 8082:${APP_PORT} >/dev/null 2>&1 &
           PF_PID=$!
 
           for i in $(seq 1 20); do
