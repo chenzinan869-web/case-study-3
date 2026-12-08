@@ -66,7 +66,16 @@ jobs:
 
       - name: Benchmark 2 — Kubernetes (Kind Cluster, 3 Replicas)
         run: |
-          kind create cluster --name bench-k8s
+          cat <<EOF | kind create cluster --name bench-k8s --config=-
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          nodes:
+          - role: control-plane
+            extraPortMappings:
+            - containerPort: 30082
+              hostPort: 8082
+              protocol: TCP
+          EOF
           kind load docker-image hr-backend:bench --name bench-k8s
           kubectl create deployment postgres --image=postgres:16-alpine
           kubectl set env deployment/postgres POSTGRES_USER=hradmin POSTGRES_PASSWORD=benchpass POSTGRES_DB=hrdb
@@ -78,10 +87,8 @@ jobs:
             DATABASE_URL=postgresql+asyncpg://hradmin:benchpass@postgres:5432/hrdb \
             AZURE_TENANT_ID=benchmark-tenant AZURE_CLIENT_ID=benchmark-client
           kubectl expose deployment hr-backend --type=NodePort --port=${APP_PORT}
+          kubectl patch svc hr-backend -p '{"spec":{"ports":[{"port":8000,"targetPort":8000,"nodePort":30082}]}}'
           kubectl rollout status deployment/hr-backend --timeout=90s
-
-          kubectl port-forward svc/hr-backend 8082:${APP_PORT} >/dev/null 2>&1 &
-          PF_PID=$!
 
           for i in $(seq 1 20); do
             curl -sf http://127.0.0.1:8082/healthz > /dev/null && break
@@ -89,7 +96,6 @@ jobs:
           done
 
           BASE_URL=http://127.0.0.1:8082 k6 run --summary-export=k8s-summary.json tests/performance/k6-hr-portal.js
-          kill $PF_PID || true
           kind delete cluster --name bench-k8s
 
       - name: Upload k6 JSON Benchmark Reports
