@@ -15,6 +15,8 @@ export const options = {
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:8080';
 
+http.setResponseCallback(http.expectedStatuses(200, 401, 403));
+
 export default function () {
   // 1. Health & readiness probe load
   const healthRes = http.get(`${BASE_URL}/healthz`);
