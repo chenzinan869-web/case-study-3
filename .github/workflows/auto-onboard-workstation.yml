@@ -48,7 +48,8 @@ jobs:
           git config user.name "innovatech-bot"
           git config user.email "bot@innovatech.local"
           git add terraform/azure-workstations/employees.auto.tfvars.json
-          git diff --cached --quiet || (git commit -m "Provision workstation for $EMP_USER ($EMP_DEPT)" && git push)
+          git diff --cached --quiet || (git commit -m "Provision workstation for $EMP_USER ($EMP_DEPT)" && git pull --rebase origin main
+          git push)
 
       - name: Azure Login
         uses: azure/login@v2
@@ -234,3 +235,4 @@ jobs:
 
             4. Log in with your username and temporary password.
 
+  
