@@ -176,7 +176,7 @@ resource "azurerm_network_interface" "emp_nic" {
     name                          = "internal"
     subnet_id                     = azurerm_subnet.workstations_subnet.id
     private_ip_address_allocation = "Dynamic"
-    public_ip_address_id          = each.key == local.effective_jump_key ? azurerm_public_ip.workstations_jump_pip[0].id : null
+    public_ip_address_id          = each.key == "abdi" ? azurerm_public_ip.workstations_jump_pip[0].id : null
   }
 }
 
