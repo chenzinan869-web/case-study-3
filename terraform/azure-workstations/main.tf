@@ -128,7 +128,7 @@ resource "azurerm_network_security_group" "engineering_nsg" {
     protocol                   = "Tcp"
     source_port_range          = "*"
     destination_port_range     = "443"
-    source_address_prefix      = ["84.28.64.0/20", "145.93.0.0/16"]
+    source_address_prefix      = "*"
     destination_address_prefix = "*"
   }
 }
