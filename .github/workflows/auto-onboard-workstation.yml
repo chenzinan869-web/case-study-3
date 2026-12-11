@@ -48,8 +48,7 @@ jobs:
           git config user.name "innovatech-bot"
           git config user.email "bot@innovatech.local"
           git add terraform/azure-workstations/employees.auto.tfvars.json
-          git diff --cached --quiet || (git commit -m "Provision workstation for $EMP_USER ($EMP_DEPT)" && git pull --rebase origin main
-          git push)
+          git diff --cached --quiet || (git commit -m "Provision workstation for $EMP_USER ($EMP_DEPT)" && git pull --rebase origin main && git push)
 
       - name: Azure Login
         uses: azure/login@v2
@@ -224,15 +223,14 @@ jobs:
             Jump Host IP      : ${{ steps.tf.outputs.jump_ip }}
 
             How to Connect:
-            1. Ensure your innovatech_emp private key is placed in: if u dont have it create it with ssh-keygen -t ed25519 -C "abdi@innovatech.local" in terminal
+            1. Ensure your innovatech_emp private key is placed in:
                %USERPROFILE%\.ssh\innovatech_emp
+               (If you do not have it yet, create it in PowerShell with: ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\innovatech_emp" -C "${{ env.EMP_USER }}@innovatech.local")
 
             2. Open PowerShell and run the SSH tunnel:
                ssh -i "$env:USERPROFILE\.ssh\innovatech_emp" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${{ env.EMP_USER }}@${{ steps.tf.outputs.jump_ip }}
 
-            3. press Windows Key + R, type "mstsc" and press Enter to open Remote Desktop Connection.
+            3. Press Windows Key + R, type "mstsc" and press Enter to open Remote Desktop Connection, then connect to:
                localhost:3390
 
             4. Log in with your username and temporary password.
-
-  

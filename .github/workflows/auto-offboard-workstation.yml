@@ -1,4 +1,4 @@
-name: Auto-Offboard Employee Workstation
+﻿name: Auto-Offboard Employee Workstation
 
 on:
   repository_dispatch:
@@ -66,6 +66,10 @@ jobs:
             JUMP_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
               --query "[?contains(virtualMachine.name, 'jump')].virtualMachine.network.publicIpAddresses[0].ipAddress | [0]" -o tsv)
           fi
+          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            JUMP_IP=$(az network public-ip list -g rg-innovatech-nca3 \
+              --query "[?ipAddress!=null].ipAddress | [0]" -o tsv)
+          fi
           TARGET_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty' || true)
           if [[ ! "$TARGET_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             TARGET_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
@@ -75,11 +79,14 @@ jobs:
           echo "jump_ip=$JUMP_IP" >> "$GITHUB_OUTPUT"
           echo "target_ip=$TARGET_IP" >> "$GITHUB_OUTPUT"
 
-      - name: Temporarily Allow GitHub Runner IP in All Resource Group NSGs
+      - name: Temporarily Allow GitHub Runner IP in All Resource Group NSGs and Jump UFW
+        id: net_open
         if: steps.tf_read.outputs.jump_ip != ''
         run: |
           RUNNER_IP=$(curl -4 -s https://api.ipify.org)
+          echo "runner_ip=$RUNNER_IP" >> "$GITHUB_OUTPUT"
           for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
+            az network nsg rule delete -g rg-innovatech-nca3 --nsg-name "$NSG" --name Allow-GitHub-Runner-Offboard-SSH >/dev/null 2>&1 || true
             az network nsg rule create \
               --resource-group rg-innovatech-nca3 \
               --nsg-name "$NSG" \
@@ -91,6 +98,14 @@ jobs:
               --protocol Tcp \
               --direction Inbound >/dev/null
           done
+
+          JUMP_IP="${{ steps.tf_read.outputs.jump_ip }}"
+          JUMP_VM=$(az vm list-ip-addresses -g rg-innovatech-nca3 --query "[?virtualMachine.network.publicIpAddresses[0].ipAddress=='${JUMP_IP}'].virtualMachine.name | [0]" -o tsv)
+          echo "jump_vm=$JUMP_VM" >> "$GITHUB_OUTPUT"
+          if [ -n "$JUMP_VM" ]; then
+            az vm run-command invoke -g rg-innovatech-nca3 -n "$JUMP_VM" --command-id RunShellScript \
+              --scripts "ufw allow from ${RUNNER_IP} to any port 22 proto tcp comment 'temp-gha-offboard'" -o none
+          fi
           sleep 10
 
       - name: Run Ansible Offboarding Playbook (offboard.yml)
@@ -114,9 +129,15 @@ jobs:
           ansible-playbook -i ansible/inventory/offboard_hosts.ini ansible/playbooks/offboard.yml \
             -e "target_user=${EMP_USER}"
 
-      - name: Remove Temporary GitHub Runner NSG Rules
+      - name: Remove Temporary GitHub Runner NSG and UFW Rules
         if: always()
         run: |
+          RUNNER_IP="${{ steps.net_open.outputs.runner_ip }}"
+          JUMP_VM="${{ steps.net_open.outputs.jump_vm }}"
+          if [ -n "$JUMP_VM" ] && [ -n "$RUNNER_IP" ]; then
+            az vm run-command invoke -g rg-innovatech-nca3 -n "$JUMP_VM" --command-id RunShellScript \
+              --scripts "ufw delete allow from ${RUNNER_IP} to any port 22 proto tcp" >/dev/null 2>&1 || true
+          fi
           for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
             az network nsg rule delete \
               --resource-group rg-innovatech-nca3 \
@@ -136,7 +157,7 @@ jobs:
           git config user.name "innovatech-bot"
           git config user.email "bot@innovatech.local"
           git add terraform/azure-workstations/employees.auto.tfvars.json
-          git diff --cached --quiet || (git commit -m "Offboard workstation for $EMP_USER" && git push)
+          git diff --cached --quiet || (git commit -m "Offboard workstation for $EMP_USER" && git pull --rebase origin main && git push)
 
       - name: Destroy Offboarded Azure VM via Terraform Apply
         working-directory: terraform/azure-workstations
