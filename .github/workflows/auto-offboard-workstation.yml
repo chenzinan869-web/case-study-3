@@ -102,7 +102,7 @@ jobs:
             > ansible/inventory/offboard_hosts.ini
 
           ansible-playbook -i ansible/inventory/offboard_hosts.ini ansible/playbooks/offboard.yml \
-            -e "target_user=${EMP_USER}"
+            -e "target_linux_user=${EMP_USER}"
 
       - name: Remove Temporary GitHub Runner NSG Rules
         if: always()
