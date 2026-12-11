@@ -47,12 +47,11 @@
         - { regexp: '^#?X11Forwarding', line: 'X11Forwarding no' }
       notify: Restart SSH
 
-    - name: Configure UFW default deny incoming and allow internal VNet SSH
+    - name: Configure UFW default deny incoming and allow NSG-filtered SSH
       ufw:
         rule: allow
         port: "22"
         proto: tcp
-        src: 10.20.0.0/16
 
     - name: Allow internal VNet XRDP over SSH jump-host tunnel
       ufw:
