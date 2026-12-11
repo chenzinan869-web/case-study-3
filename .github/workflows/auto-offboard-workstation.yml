@@ -126,7 +126,7 @@ jobs:
           git config user.name "innovatech-bot"
           git config user.email "bot@innovatech.local"
           git add terraform/azure-workstations/employees.auto.tfvars.json
-          git diff --cached --quiet || (git commit -m "Offboard workstation for $EMP_USER" && git pull --rebase origin main && git push)
+          git diff --cached --quiet || (git commit -m "Offboard workstation for $EMP_USER" && git checkout -- . && git pull --rebase origin main && git push)
 
       - name: Destroy Offboarded Azure VM via Terraform Apply
         working-directory: terraform/azure-workstations
