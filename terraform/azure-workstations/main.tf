@@ -81,7 +81,7 @@ locals {
 }
 
 resource "azurerm_public_ip" "workstations_jump_pip" {
-  count               = length(var.employees) > 0 ? 1 : 0
+  count               = 1
   name                = "vnet-innovatech-workstations-IPv4"
   location            = var.location
   resource_group_name = var.resource_group_name
@@ -128,7 +128,7 @@ resource "azurerm_network_security_group" "engineering_nsg" {
     protocol                   = "Tcp"
     source_port_range          = "*"
     destination_port_range     = "443"
-    source_address_prefix      = "*"
+    source_address_prefix      = ["84.28.64.0/20", "145.93.0.0/16"]
     destination_address_prefix = "*"
   }
 }
