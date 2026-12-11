@@ -148,6 +148,7 @@
         name:
           - xfce4
           - xfce4-terminal
+          - dbus-x11
           - xrdp
           - xorgxrdp
         state: present
