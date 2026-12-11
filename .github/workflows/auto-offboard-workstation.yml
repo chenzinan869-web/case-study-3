@@ -54,37 +54,25 @@ jobs:
         with:
           terraform_version: "1.9.8"
 
-      - name: Read Jump Host and Target VM IPs (Terraform or Azure CLI Fallback)
+      - name: Read Target VM Public IP
         id: tf_read
         working-directory: terraform/azure-workstations
         env:
           TF_VAR_admin_ssh_public_key: ${{ secrets.ADMIN_SSH_PUB_KEY }}
         run: |
           terraform init
-          JUMP_IP=$(terraform output -raw jump_host_public_ip 2>/dev/null || true)
-          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            JUMP_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
-              --query "[?contains(virtualMachine.name, 'jump')].virtualMachine.network.publicIpAddresses[0].ipAddress | [0]" -o tsv)
+          VM_PUBLIC_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].public_ip // empty' || true)
+          if [[ ! "$VM_PUBLIC_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            VM_PUBLIC_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+              --query "[?virtualMachine.name=='vm-emp-${EMP_USER}'].virtualMachine.network.publicIpAddresses[0].ipAddress | [0]" -o tsv)
           fi
-          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            JUMP_IP=$(az network public-ip list -g rg-innovatech-nca3 \
-              --query "[?ipAddress!=null].ipAddress | [0]" -o tsv)
-          fi
-          TARGET_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty' || true)
-          if [[ ! "$TARGET_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            TARGET_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
-              --query "[?virtualMachine.name=='vm-emp-${EMP_USER}'].virtualMachine.network.privateIpAddresses[0] | [0]" -o tsv)
-          fi
-          echo "Resolved JUMP_IP='$JUMP_IP' TARGET_IP='$TARGET_IP'"
-          echo "jump_ip=$JUMP_IP" >> "$GITHUB_OUTPUT"
-          echo "target_ip=$TARGET_IP" >> "$GITHUB_OUTPUT"
+          echo "Resolved VM_PUBLIC_IP='$VM_PUBLIC_IP'"
+          echo "public_ip=$VM_PUBLIC_IP" >> "$GITHUB_OUTPUT"
 
-      - name: Temporarily Allow GitHub Runner IP in All Resource Group NSGs and Jump UFW
-        id: net_open
-        if: steps.tf_read.outputs.jump_ip != ''
+      - name: Temporarily Allow GitHub Runner IP in NSGs
+        if: steps.tf_read.outputs.public_ip != ''
         run: |
           RUNNER_IP=$(curl -4 -s https://api.ipify.org)
-          echo "runner_ip=$RUNNER_IP" >> "$GITHUB_OUTPUT"
           for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
             az network nsg rule delete -g rg-innovatech-nca3 --nsg-name "$NSG" --name Allow-GitHub-Runner-Offboard-SSH >/dev/null 2>&1 || true
             az network nsg rule create \
@@ -98,46 +86,27 @@ jobs:
               --protocol Tcp \
               --direction Inbound >/dev/null
           done
-
-          JUMP_IP="${{ steps.tf_read.outputs.jump_ip }}"
-          JUMP_VM=$(az vm list-ip-addresses -g rg-innovatech-nca3 --query "[?virtualMachine.network.publicIpAddresses[0].ipAddress=='${JUMP_IP}'].virtualMachine.name | [0]" -o tsv)
-          echo "jump_vm=$JUMP_VM" >> "$GITHUB_OUTPUT"
-          if [ -n "$JUMP_VM" ]; then
-            az vm run-command invoke -g rg-innovatech-nca3 -n "$JUMP_VM" --command-id RunShellScript \
-              --scripts "ufw allow from ${RUNNER_IP} to any port 22 proto tcp comment 'temp-gha-offboard'" -o none
-          fi
           sleep 10
 
       - name: Run Ansible Offboarding Playbook (offboard.yml)
-        if: steps.tf_read.outputs.jump_ip != ''
+        if: steps.tf_read.outputs.public_ip != ''
         continue-on-error: true
         run: |
           mkdir -p ~/.ssh
           echo "${{ secrets.ADMIN_SSH_PRIVATE_KEY }}" > ~/.ssh/innovatech_admin
           chmod 600 ~/.ssh/innovatech_admin
 
-          {
-            echo "[jump_host]"
-            echo "jump-host ansible_host=${{ steps.tf_read.outputs.jump_ip }} ansible_user=azureadmin ansible_ssh_private_key_file=~/.ssh/innovatech_admin ansible_ssh_common_args='-o StrictHostKeyChecking=no'"
-            if [ -n "${{ steps.tf_read.outputs.target_ip }}" ]; then
-              echo ""
-              echo "[workstations]"
-              echo "vm-emp-${EMP_USER} ansible_host=${{ steps.tf_read.outputs.target_ip }} ansible_user=azureadmin ansible_ssh_private_key_file=~/.ssh/innovatech_admin ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyCommand=\"ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin -W %h:%p azureadmin@${{ steps.tf_read.outputs.jump_ip }}\"'"
-            fi
-          } > ansible/inventory/offboard_hosts.ini
+          printf '%s\n' \
+            "[workstations]" \
+            "vm-emp-${EMP_USER} ansible_host=${{ steps.tf_read.outputs.public_ip }} ansible_user=azureadmin ansible_ssh_private_key_file=~/.ssh/innovatech_admin ansible_ssh_common_args='-o StrictHostKeyChecking=no'" \
+            > ansible/inventory/offboard_hosts.ini
 
           ansible-playbook -i ansible/inventory/offboard_hosts.ini ansible/playbooks/offboard.yml \
             -e "target_user=${EMP_USER}"
 
-      - name: Remove Temporary GitHub Runner NSG and UFW Rules
+      - name: Remove Temporary GitHub Runner NSG Rules
         if: always()
         run: |
-          RUNNER_IP="${{ steps.net_open.outputs.runner_ip }}"
-          JUMP_VM="${{ steps.net_open.outputs.jump_vm }}"
-          if [ -n "$JUMP_VM" ] && [ -n "$RUNNER_IP" ]; then
-            az vm run-command invoke -g rg-innovatech-nca3 -n "$JUMP_VM" --command-id RunShellScript \
-              --scripts "ufw delete allow from ${RUNNER_IP} to any port 22 proto tcp" >/dev/null 2>&1 || true
-          fi
           for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
             az network nsg rule delete \
               --resource-group rg-innovatech-nca3 \
@@ -180,5 +149,5 @@ jobs:
           from: "Innovatech IT Provisioning <${{ secrets.SMTP_USERNAME }}>"
           body: |
             Offboarding completed for employee: ${{ env.EMP_USER }}
-            - SSH keys, active sessions, and jump-host tunnel access revoked via Ansible (offboard.yml)
-            - Azure workstation VM (vm-emp-${{ env.EMP_USER }}) destroyed via Terraform
+            - SSH keys and active sessions revoked via Ansible (offboard.yml)
+            - Azure workstation VM (vm-emp-${{ env.EMP_USER }}) and Public IP destroyed via Terraform

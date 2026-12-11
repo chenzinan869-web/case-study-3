@@ -74,15 +74,11 @@ resource "azurerm_subnet" "workstations_subnet" {
   address_prefixes     = ["10.20.1.0/24"]
 }
 
-# --- Single Static Public IP for SSH Jump Entry ---
+# --- Per-Employee Static Public IPs (1 Independent VM = 1 Public IP) ---
 
-locals {
-  effective_jump_key = contains(keys(var.employees), var.jump_host_employee_key) ? var.jump_host_employee_key : try(sort(keys(var.employees))[0], "")
-}
-
-resource "azurerm_public_ip" "workstations_jump_pip" {
-  count               = 1
-  name                = "vnet-innovatech-workstations-IPv4"
+resource "azurerm_public_ip" "emp_pip" {
+  for_each            = var.employees
+  name                = "pip-emp-${each.key}"
   location            = var.location
   resource_group_name = var.resource_group_name
   allocation_method   = "Static"
@@ -150,6 +146,18 @@ resource "azurerm_network_security_group" "finance_nsg" {
     destination_address_prefix = "*"
   }
 
+  security_rule {
+    name                       = "Allow-Home-CIDR-SSH"
+    priority                   = 105
+    direction                  = "Inbound"
+    access                     = "Allow"
+    protocol                   = "Tcp"
+    source_port_range          = "*"
+    destination_port_range     = "22"
+    source_address_prefixes    = var.allowed_ssh_cidrs
+    destination_address_prefix = "*"
+  }
+
   # Zero Trust micro-segmentation: Finance VMs cannot reach AKS or internal cloud subnets
   security_rule {
     name                       = "Deny-Internal-Cloud-Subnets"
@@ -164,7 +172,7 @@ resource "azurerm_network_security_group" "finance_nsg" {
   }
 }
 
-# --- Dynamic Per-Employee Private VMs (1 Shared Jump Public IP, 0 Extra PIPs) ---
+# --- Dynamic Per-Employee VMs (Each Employee Gets Own NIC + Public IP) ---
 
 resource "azurerm_network_interface" "emp_nic" {
   for_each            = var.employees
@@ -176,7 +184,7 @@ resource "azurerm_network_interface" "emp_nic" {
     name                          = "internal"
     subnet_id                     = azurerm_subnet.workstations_subnet.id
     private_ip_address_allocation = "Dynamic"
-    public_ip_address_id          = each.key == "abdi" ? azurerm_public_ip.workstations_jump_pip[0].id : null
+    public_ip_address_id          = azurerm_public_ip.emp_pip[each.key].id
   }
 }
 
@@ -221,14 +229,11 @@ resource "azurerm_linux_virtual_machine" "emp_vm" {
   }
 }
 
-output "jump_host_public_ip" {
-  value = try(azurerm_public_ip.workstations_jump_pip[0].ip_address, "")
-}
-
 output "provisioned_vms" {
   value = {
     for k, vm in azurerm_linux_virtual_machine.emp_vm : k => {
       vm_name        = vm.name
+      public_ip      = azurerm_public_ip.emp_pip[k].ip_address
       private_ip     = azurerm_network_interface.emp_nic[k].private_ip_address
       department     = var.employees[k].department
       nsg            = var.employees[k].department == "Engineering" ? azurerm_network_security_group.engineering_nsg.name : azurerm_network_security_group.finance_nsg.name

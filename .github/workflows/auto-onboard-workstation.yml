@@ -83,47 +83,37 @@ jobs:
           terraform init
           terraform apply -auto-approve
 
-          JUMP_IP=$(terraform output -raw jump_host_public_ip 2>/dev/null || true)
-          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            JUMP_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
-              --query "[?contains(virtualMachine.name, 'jump')].virtualMachine.network.publicIpAddresses[0].ipAddress | [0]" -o tsv)
-          fi
-          if [[ ! "$JUMP_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            JUMP_IP=$(az network public-ip list -g rg-innovatech-nca3 \
-              --query "[?ipAddress!=null].ipAddress | [0]" -o tsv)
+          VM_PUBLIC_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].public_ip // empty' || true)
+          if [[ ! "$VM_PUBLIC_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            VM_PUBLIC_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+              --query "[?virtualMachine.name=='vm-emp-${EMP_USER}'].virtualMachine.network.publicIpAddresses[0].ipAddress | [0]" -o tsv)
           fi
 
-          TARGET_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty' || true)
-          if [[ ! "$TARGET_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            TARGET_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
+          VM_PRIVATE_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].private_ip // empty' || true)
+          if [[ ! "$VM_PRIVATE_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            VM_PRIVATE_IP=$(az vm list-ip-addresses -g rg-innovatech-nca3 \
               --query "[?virtualMachine.name=='vm-emp-${EMP_USER}'].virtualMachine.network.privateIpAddresses[0] | [0]" -o tsv)
           fi
 
-          echo "Resolved JUMP_IP='$JUMP_IP' TARGET_IP='$TARGET_IP'"
-          if [ -z "$JUMP_IP" ] || [ -z "$TARGET_IP" ]; then
-            echo "ERROR: Could not resolve JUMP_IP or TARGET_IP."
+          echo "Resolved VM_PUBLIC_IP='$VM_PUBLIC_IP' VM_PRIVATE_IP='$VM_PRIVATE_IP'"
+          if [ -z "$VM_PUBLIC_IP" ]; then
+            echo "ERROR: Could not resolve VM_PUBLIC_IP for vm-emp-${EMP_USER}."
             exit 1
           fi
 
-          echo "jump_ip=$JUMP_IP" >> "$GITHUB_OUTPUT"
-          echo "target_ip=$TARGET_IP" >> "$GITHUB_OUTPUT"
+          echo "public_ip=$VM_PUBLIC_IP" >> "$GITHUB_OUTPUT"
+          echo "private_ip=$VM_PRIVATE_IP" >> "$GITHUB_OUTPUT"
 
-      - name: Temporarily Allow GitHub Runner IP in NSGs and Jump Host UFW
-        id: net_open
+      - name: Temporarily Allow GitHub Runner IP in NSGs
         run: |
           RUNNER_IP=$(curl -4 -s https://api.ipify.org)
-          echo "runner_ip=$RUNNER_IP" >> "$GITHUB_OUTPUT"
           for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
             az network nsg rule delete -g rg-innovatech-nca3 --nsg-name "$NSG" --name Allow-GitHub-Runner-SSH >/dev/null 2>&1 || true
-            PRIO=100
-            while az network nsg rule list -g rg-innovatech-nca3 --nsg-name "$NSG" --query "[?direction=='Inbound' && priority==\`${PRIO}\`]" -o tsv | grep -q .; do
-              PRIO=$((PRIO + 1))
-            done
             az network nsg rule create \
               --resource-group rg-innovatech-nca3 \
               --nsg-name "$NSG" \
               --name Allow-GitHub-Runner-SSH \
-              --priority "$PRIO" \
+              --priority 106 \
               --source-address-prefixes "${RUNNER_IP}/32" \
               --destination-port-ranges 22 \
               --access Allow \
@@ -131,16 +121,9 @@ jobs:
               --direction Inbound -o none
           done
 
-          JUMP_IP="${{ steps.tf.outputs.jump_ip }}"
-          JUMP_VM=$(az vm list-ip-addresses -g rg-innovatech-nca3 --query "[?virtualMachine.network.publicIpAddresses[0].ipAddress=='${JUMP_IP}'].virtualMachine.name | [0]" -o tsv)
-          echo "jump_vm=$JUMP_VM" >> "$GITHUB_OUTPUT"
-          if [ -n "$JUMP_VM" ]; then
-            az vm run-command invoke -g rg-innovatech-nca3 -n "$JUMP_VM" --command-id RunShellScript \
-              --scripts "ufw allow from ${RUNNER_IP} to any port 22 proto tcp comment 'temp-gha-runner'" -o none
-          fi
-
+          VM_IP="${{ steps.tf.outputs.public_ip }}"
           for i in $(seq 1 12); do
-            if timeout 5 bash -c "</dev/tcp/${JUMP_IP}/22" 2>/dev/null; then
+            if timeout 5 bash -c "</dev/tcp/${VM_IP}/22" 2>/dev/null; then
               break
             fi
             sleep 5
@@ -155,20 +138,10 @@ jobs:
           echo "${{ secrets.ADMIN_SSH_PRIVATE_KEY }}" > ~/.ssh/innovatech_admin
           chmod 600 ~/.ssh/innovatech_admin
 
-          ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin azureadmin@${{ steps.tf.outputs.jump_ip }} \
-            "sudo sed -i 's/^#*AllowTcpForwarding.*/AllowTcpForwarding yes/' /etc/ssh/sshd_config && \
-             (sudo systemctl reload ssh || sudo systemctl reload sshd); \
-             sudo id -u ${EMP_USER} >/dev/null 2>&1 || sudo useradd -m -s /usr/sbin/nologin ${EMP_USER}; \
-             sudo mkdir -p /home/${EMP_USER}/.ssh && \
-             echo '${EMPLOYEE_SSH_PUB_KEY}' | sudo tee /home/${EMP_USER}/.ssh/authorized_keys >/dev/null && \
-             sudo chmod 700 /home/${EMP_USER}/.ssh && \
-             sudo chmod 600 /home/${EMP_USER}/.ssh/authorized_keys && \
-             sudo chown -R ${EMP_USER}:${EMP_USER} /home/${EMP_USER}"
-
           DEPT_LOWER=$(echo "$EMP_DEPT" | tr '[:upper:]' '[:lower:]')
           printf '%s\n' \
             "[${DEPT_LOWER}_vms]" \
-            "vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.target_ip }} target_user=${EMP_USER} emp_username=${EMP_USER}" \
+            "vm-emp-${EMP_USER} ansible_host=${{ steps.tf.outputs.public_ip }} target_user=${EMP_USER} emp_username=${EMP_USER}" \
             "" \
             "[workstations:children]" \
             "${DEPT_LOWER}_vms" \
@@ -176,7 +149,7 @@ jobs:
             "[workstations:vars]" \
             "ansible_user=azureadmin" \
             "ansible_ssh_private_key_file=~/.ssh/innovatech_admin" \
-            "ansible_ssh_common_args='-o StrictHostKeyChecking=no -o ProxyCommand=\"ssh -o StrictHostKeyChecking=no -i ~/.ssh/innovatech_admin -W %h:%p azureadmin@${{ steps.tf.outputs.jump_ip }}\"'" \
+            "ansible_ssh_common_args='-o StrictHostKeyChecking=no'" \
             > ansible/inventory/dynamic_hosts.ini
 
           ansible-playbook -i ansible/inventory/dynamic_hosts.ini ansible/playbooks/provision_azure.yml \
@@ -186,15 +159,9 @@ jobs:
             -e "ssh_public_key='${EMPLOYEE_SSH_PUB_KEY}'" \
             -e "vm_user_password='${VM_USER_PASSWORD}'"
 
-      - name: Remove Temporary GitHub Runner NSG and UFW Rules
+      - name: Remove Temporary GitHub Runner NSG Rules
         if: always()
         run: |
-          RUNNER_IP="${{ steps.net_open.outputs.runner_ip }}"
-          JUMP_VM="${{ steps.net_open.outputs.jump_vm }}"
-          if [ -n "$JUMP_VM" ] && [ -n "$RUNNER_IP" ]; then
-            az vm run-command invoke -g rg-innovatech-nca3 -n "$JUMP_VM" --command-id RunShellScript \
-              --scripts "ufw delete allow from ${RUNNER_IP} to any port 22 proto tcp" >/dev/null 2>&1 || true
-          fi
           for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
             az network nsg rule delete \
               --resource-group rg-innovatech-nca3 \
@@ -216,21 +183,21 @@ jobs:
           body: |
             Hi ${{ env.EMP_USER }},
 
-            Your ${{ env.EMP_DEPT }} workstation (vm-emp-${{ env.EMP_USER }} - ${{ steps.tf.outputs.target_ip }}) is ready.
+            Your ${{ env.EMP_DEPT }} workstation (vm-emp-${{ env.EMP_USER }}) is ready.
 
+            Public IP         : ${{ steps.tf.outputs.public_ip }}
+            Private IP        : ${{ steps.tf.outputs.private_ip }}
             Username          : ${{ env.EMP_USER }}
             Temporary Password: ${{ secrets.VM_USER_PASSWORD }}
-            Jump Host IP      : ${{ steps.tf.outputs.jump_ip }}
 
             How to Connect:
             1. Ensure your innovatech_emp private key is placed in:
                %USERPROFILE%\.ssh\innovatech_emp
-               (If you do not have it yet, create it in PowerShell with: ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\innovatech_emp" -C "${{ env.EMP_USER }}@innovatech.local")
 
-            2. Open PowerShell and run the SSH tunnel:
-               ssh -i "$env:USERPROFILE\.ssh\innovatech_emp" -N -L 3390:${{ steps.tf.outputs.target_ip }}:3389 ${{ env.EMP_USER }}@${{ steps.tf.outputs.jump_ip }}
+            2. Open PowerShell and run the SSH tunnel directly to your VM:
+               ssh -i "$env:USERPROFILE\.ssh\innovatech_emp" -N -L 3390:127.0.0.1:3389 ${{ env.EMP_USER }}@${{ steps.tf.outputs.public_ip }}
 
-            3. Press Windows Key + R, type "mstsc" and press Enter to open Remote Desktop Connection, then connect to:
+            3. Press Windows Key + R, type "mstsc" and press Enter, and connect to:
                localhost:3390
 
             4. Log in with your username and temporary password.
