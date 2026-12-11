@@ -81,7 +81,7 @@ jobs:
           TF_VAR_admin_ssh_public_key: ${{ secrets.ADMIN_SSH_PUB_KEY }}
         run: |
           terraform init
-          terraform apply -auto-approve
+          terraform apply -auto-approve -parallelism=20
 
           VM_PUBLIC_IP=$(terraform output -json provisioned_vms 2>/dev/null | jq -r --arg u "$EMP_USER" '.[$u].public_ip // empty' || true)
           if [[ ! "$VM_PUBLIC_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -108,18 +108,21 @@ jobs:
         run: |
           RUNNER_IP=$(curl -4 -s https://api.ipify.org)
           for NSG in $(az network nsg list -g rg-innovatech-nca3 --query "[].name" -o tsv); do
-            az network nsg rule delete -g rg-innovatech-nca3 --nsg-name "$NSG" --name Allow-GitHub-Runner-SSH >/dev/null 2>&1 || true
-            az network nsg rule create \
-              --resource-group rg-innovatech-nca3 \
-              --nsg-name "$NSG" \
-              --name Allow-GitHub-Runner-SSH \
-              --priority 106 \
-              --source-address-prefixes "${RUNNER_IP}/32" \
-              --destination-port-ranges 22 \
-              --access Allow \
-              --protocol Tcp \
-              --direction Inbound -o none
+            (
+              az network nsg rule delete -g rg-innovatech-nca3 --nsg-name "$NSG" --name Allow-GitHub-Runner-SSH >/dev/null 2>&1 || true
+              az network nsg rule create \
+                --resource-group rg-innovatech-nca3 \
+                --nsg-name "$NSG" \
+                --name Allow-GitHub-Runner-SSH \
+                --priority 106 \
+                --source-address-prefixes "${RUNNER_IP}/32" \
+                --destination-port-ranges 22 \
+                --access Allow \
+                --protocol Tcp \
+                --direction Inbound -o none
+            ) &
           done
+          wait
 
           VM_IP="${{ steps.tf.outputs.public_ip }}"
           for i in $(seq 1 12); do
@@ -131,6 +134,9 @@ jobs:
 
       - name: Run Ansible Hardening & Graphical Desktop Playbook
         env:
+          ANSIBLE_PIPELINING: "True"
+          ANSIBLE_HOST_KEY_CHECKING: "False"
+          ANSIBLE_SSH_ARGS: "-o ControlMaster=auto -o ControlPersist=60s -o StrictHostKeyChecking=no"
           VM_USER_PASSWORD: ${{ secrets.VM_USER_PASSWORD }}
           EMPLOYEE_SSH_PUB_KEY: ${{ secrets.EMPLOYEE_SSH_PUB_KEY }}
         run: |
