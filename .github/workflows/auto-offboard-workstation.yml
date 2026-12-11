@@ -133,6 +133,7 @@ jobs:
         env:
           TF_VAR_admin_ssh_public_key: ${{ secrets.ADMIN_SSH_PUB_KEY }}
         run: |
+          terraform init
           terraform apply -auto-approve
 
       - name: Email Offboarding Confirmation
