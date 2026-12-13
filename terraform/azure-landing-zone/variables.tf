@@ -5,7 +5,7 @@ variable "project_name" {
 
 variable "location" {
   type    = string
-  default = "germanywestcentral"
+  default = "austriaeast"
 }
 
 variable "aks_vm_size" {
@@ -27,5 +27,5 @@ variable "hr_portal_operator_group_object_id" {
 variable "allowed_ingress_cidrs" {
   description = "Source CIDRs allowed to reach NGINX Ingress TCP/443 (lock down to NETLAB public IP in production)"
   type        = list(string)
-  default     = ["*"]
+  default     = ["0.0.0.0/0"]
 }
