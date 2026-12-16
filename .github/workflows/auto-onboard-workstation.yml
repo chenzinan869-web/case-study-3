@@ -196,14 +196,21 @@ jobs:
             Username          : ${{ env.EMP_USER }}
             Temporary Password: ${{ secrets.VM_USER_PASSWORD }}
 
+            mkdir -Force "$env:USERPROFILE\.ssh"
+            ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\innovatech_emp" -N ""
+            
             How to Connect:
-            1. Ensure your innovatech_emp private key is placed in:
-               %USERPROFILE%\.ssh\innovatech_emp
+            1. Create your innovatech_emp private key
+              mkdir -Force "$env:USERPROFILE\.ssh"
+              ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\innovatech_emp" -N ""
+            
+            2. placed the innovatech_emp private key in:
+              %USERPROFILE%\.ssh\innovatech_emp
 
-            2. Open PowerShell and run the SSH tunnel directly to your VM:
-               ssh -i "$env:USERPROFILE\.ssh\innovatech_emp" -N -L 3390:127.0.0.1:3389 ${{ env.EMP_USER }}@${{ steps.tf.outputs.public_ip }}
+            3. Open PowerShell and run the SSH tunnel directly to your VM:
+               ssh -i "$env:USERPROFILE\.ssh\innovatech_emp" -L 3390:127.0.0.1:3389 ${{ env.EMP_USER }}@${{ steps.tf.outputs.public_ip }}
 
-            3. Press Windows Key + R, type "mstsc" and press Enter, and connect to:
+            4. Press Windows Key + R, type "mstsc" and press Enter, and connect to:
                localhost:3390
 
-            4. Log in with your username and temporary password.
+            5. Log in with your username and temporary password.
