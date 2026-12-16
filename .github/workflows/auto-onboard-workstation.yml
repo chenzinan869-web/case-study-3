@@ -196,9 +196,6 @@ jobs:
             Username          : ${{ env.EMP_USER }}
             Temporary Password: ${{ secrets.VM_USER_PASSWORD }}
 
-            mkdir -Force "$env:USERPROFILE\.ssh"
-            ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\innovatech_emp" -N ""
-            
             How to Connect:
             1. Create your innovatech_emp private key
               mkdir -Force "$env:USERPROFILE\.ssh"
